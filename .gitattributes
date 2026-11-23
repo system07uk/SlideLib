@@ -1,0 +1,3 @@
+# bat 파일은 Windows 줄바꿈이어야 한다 (한글 파일 이름을 부르는 줄이 깨지지 않게)
+*.bat text eol=crlf
+*.ico binary

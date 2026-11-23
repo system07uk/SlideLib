@@ -1,0 +1,13 @@
+# SlideLib 실행에 필요한 것 (Windows + 데스크톱 PowerPoint)
+PySide6>=6.8
+pywin32
+lxml
+openpyxl
+
+# 비슷한 슬라이드 찾기 (없어도 프로그램은 돈다. numpy 만 있으면 글자 유사도로, 셋 다 있으면 임베딩 모델까지 쓴다)
+numpy
+onnxruntime
+tokenizers
+
+# exe 로 묶을 때만
+# pyinstaller

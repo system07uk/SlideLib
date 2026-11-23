@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+dist/
+build/
+*.spec
+# 개인 설정 (업무 폴더 경로가 들어 있다)
+slidelib_config*.json
+*.lnk
+.venv/
