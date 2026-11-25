@@ -803,6 +803,69 @@ def strip_embedded_fonts(path):
     return True
 
 
+def write_tags_xml(path, tag_plan):
+    """PowerPoint 없이 파일(ZIP/XML)에 직접 슬라이드 태그를 적는다 (임시 복사본에만 쓴다). tag_plan: {슬라이드 번호: {태그: 값}}
+
+    '편집이 제한된 글꼴'이 포함된 덱은 PowerPoint 가 수정을 막아 태그를 적을 수 없다. 글꼴을 빼면 덱이 달라지므로,
+    그런 덱에는 태그가 든 부분(ppt/tags/tagN.xml)만 직접 더한다. 슬라이드의 내용과 글꼴은 건드리지 않는다.
+    """
+    import posixpath
+    pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
+    types_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+    tag_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/tags"
+    tag_content = "application/vnd.openxmlformats-officedocument.presentationml.tags+xml"
+    p_ns = NS["p"]
+    xml = lambda root: etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    path = Path(path)
+    out = path.with_name(path.stem + "_tags" + path.suffix)
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        pres_rels = _rels(z, "ppt/presentation.xml")
+        parts = [pres_rels[s.get(R_ID)] for s in etree.fromstring(z.read("ppt/presentation.xml")).iterfind("p:sldIdLst/p:sldId", NS)]
+        types = etree.fromstring(z.read("[Content_Types].xml"))
+        last = max([int(m.group(1)) for n in names if (m := re.fullmatch(r"ppt/tags/tag(\d+)\.xml", n))] + [0])
+        changed = {}
+        for index, tags in tag_plan.items():
+            part = parts[index - 1]
+            slide = etree.fromstring(z.read(part))
+            common = slide.find("p:cSld", NS)
+            holder = common.find("p:custDataLst", NS)
+            ref = holder.find("p:tags", NS) if holder is not None else None
+            tag_part = _rels(z, part).get(ref.get(R_ID)) if ref is not None else None
+            if tag_part in names:   # 이미 태그가 있는 슬라이드: 그 목록에 더하거나 값을 바꾼다
+                lst = etree.fromstring(changed.get(tag_part) or z.read(tag_part))
+            else:
+                last += 1
+                tag_part = f"ppt/tags/tag{last}.xml"
+                lst = etree.Element(f"{{{p_ns}}}tagLst", nsmap={"a": NS["a"], "r": NS["r"], "p": p_ns})
+                folder, name = posixpath.split(part)
+                rels_part = posixpath.join(folder, "_rels", name + ".rels")
+                rels = etree.fromstring(z.read(rels_part)) if rels_part in names else etree.Element(f"{{{pkg}}}Relationships", nsmap={None: pkg})
+                used = {r.get("Id") for r in rels}
+                rid = next(f"rId{k}" for k in range(1, 10 ** 6) if f"rId{k}" not in used)
+                etree.SubElement(rels, f"{{{pkg}}}Relationship", Id=rid, Type=tag_type, Target=f"../tags/tag{last}.xml")
+                if holder is None:   # 자리: p:spTree 바로 다음
+                    holder = etree.Element(f"{{{p_ns}}}custDataLst")
+                    common.find("p:spTree", NS).addnext(holder)
+                if ref is not None:
+                    holder.remove(ref)   # 가리키는 파일이 없는 참조
+                etree.SubElement(holder, f"{{{p_ns}}}tags").set(R_ID, rid)
+                etree.SubElement(types, f"{{{types_ns}}}Override", PartName="/" + tag_part, ContentType=tag_content)
+                changed[part], changed[rels_part] = xml(slide), xml(rels)
+            for k, v in tags.items():
+                old = next((t for t in lst.iterfind("p:tag", NS) if (t.get("name") or "").upper() == k.upper()), None)
+                (old if old is not None else etree.SubElement(lst, f"{{{p_ns}}}tag", name=k.upper())).set("val", str(v))
+            changed[tag_part] = xml(lst)
+        changed["[Content_Types].xml"] = xml(types)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as w:
+            for item in z.infolist():
+                data = changed.pop(item.filename, None)
+                w.writestr(item, z.read(item.filename) if data is None else data)
+            for name, data in changed.items():   # 새로 생긴 부분
+                w.writestr(name, data)
+    shutil.move(str(out), str(path))
+
+
 def explain(e):
     """오류를 사람이 읽을 수 있는 한 줄로."""
     info = getattr(e, "excepinfo", None)
@@ -961,13 +1024,22 @@ def retag_decks(cfg, db, lib, app, tick=None, cancelled=None, force=None):
                 continue
             tags = {i: t for i, (t, _) in plan.items()}
             app = ri.live_app(app)
-            ri.write_tags(app, tmp, tags)
+            direct = ""
+            try:
+                ri.write_tags(app, tmp, tags)
+            except Exception as e:
+                if "cannot be modified" not in str(e):
+                    raise
+                # 편집이 제한된 글꼴이 든 덱: PowerPoint 는 수정을 막는다. 복사본을 다시 떠서 파일에 직접 적는다 (확인은 아래에서 똑같이 한다)
+                tmp, seen = sl.working_copy(f)
+                write_tags_xml(tmp, tags)
+                direct = ", PowerPoint 가 수정을 막는 덱이라 파일에 직접 기록"
             err = verify_retag(tmp, before, tags)
             if err:
                 problems.append((sdb.short(cfg, deck), f"태그를 적지 않았습니다. 덱은 그대로입니다: {err}"))
                 continue
             bak = sl.put_back(lib, tmp, f, stamp, seen)
-            sdb.log(db, "태그 기록", deck_path=deck, detail=f"{len(tags)}장, 백업 {bak}")
+            sdb.log(db, "태그 기록", deck_path=deck, detail=f"{len(tags)}장, 백업 {bak}{direct}")
             db.commit()
             done += 1
         except Exception as e:
