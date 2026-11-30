@@ -21,13 +21,13 @@ import zipfile
 from pathlib import Path
 from urllib.parse import unquote
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
                                QScrollArea,
                                QHBoxLayout, QHeaderView, QInputDialog, QProgressBar,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QPushButton, QSizePolicy, QSpinBox, QSplitter, QStyleFactory, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QPushButton, QSizePolicy, QSlider, QSpinBox, QSplitter, QStyle, QStyledItemDelegate, QStyleFactory, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget,
                                QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWizard, QWizardPage)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -123,6 +123,32 @@ QFrame#todo { background: #fff8e1; border-bottom: 1px solid #f0d58c; }
 QPushButton#link { border: none; background: transparent; color: #1f5fbf; padding: 2px 6px; }
 QPushButton#link:hover { color: #0b3d91; text-decoration: underline; }
 QHeaderView::section { background: #eef0f4; padding: 4px; border: none; border-right: 1px solid #d5d9e0; }
+/* 라이브러리 탭의 왼쪽 트리(#lrtree)와 가운데 칸(#lrcenter): 사진 라이브러리처럼 어두운 바탕. 줄과 칸은 PanelTree·CellDelegate 가 직접 그린다 */
+QTreeWidget#lrtree { background: #2f2f2f; border: none; border-right: 1px solid #111; show-decoration-selected: 0; }
+QTreeWidget#lrtree::item:selected { background: transparent; }
+QWidget#lrcenter { background: #4a4a4a; }
+QFrame#lrbar { background: #333333; border-top: 1px solid #1c1c1c; border-bottom: 1px solid #1c1c1c; }
+#lrcenter QLabel { color: #d0d0d0; }
+#lrcenter QLabel#muted { color: #b4b4b4; }
+#lrcenter QListWidget { background: #4a4a4a; border: none; }
+#lrcenter QLineEdit { background: #1f1f1f; color: #ececec; border: 1px solid #5a5a5a; }
+#lrcenter QPushButton { background: #3d3d3d; color: #dddddd; border: 1px solid #666666; }
+#lrcenter QPushButton:hover { background: #4d4d4d; }
+#lrcenter QPushButton:checked { background: #c9a227; color: #1c1c1c; border-color: #c9a227; }
+#lrcenter QPushButton:disabled { color: #8a8a8a; }
+#lrcenter QPushButton#primary { background: #1f5fbf; color: white; border-color: #1f5fbf; }
+#lrcenter QPushButton#primary:disabled { background: #46597a; border-color: #46597a; color: #b9c3d6; }
+#lrcenter QPushButton#link { border: none; background: transparent; color: #9cc2ff; }
+#lrcenter QPushButton#quiet { border: none; background: transparent; color: #c4c4c4; }
+#lrcenter QComboBox { background: #3d3d3d; color: #dddddd; border: 1px solid #666666; border-radius: 4px; padding: 3px 8px; }
+#lrcenter QComboBox QAbstractItemView { background: #2f2f2f; color: #dddddd; selection-background-color: #5a5a5a; selection-color: white; }
+#lrcenter QFrame#simbar { background: #38465a; border: 1px solid #5b6f8c; }
+QTreeWidget#lrtree QScrollBar:vertical, #lrcenter QScrollBar:vertical { background: #2a2a2a; width: 12px; margin: 0; }
+QTreeWidget#lrtree QScrollBar::handle:vertical, #lrcenter QScrollBar::handle:vertical { background: #6a6a6a; min-height: 28px; border-radius: 5px; margin: 1px; }
+QTreeWidget#lrtree QScrollBar:horizontal, #lrcenter QScrollBar:horizontal { background: #2a2a2a; height: 12px; margin: 0; }
+QTreeWidget#lrtree QScrollBar::handle:horizontal, #lrcenter QScrollBar::handle:horizontal { background: #6a6a6a; min-width: 28px; border-radius: 5px; margin: 1px; }
+QTreeWidget#lrtree QScrollBar::add-line, QTreeWidget#lrtree QScrollBar::sub-line, #lrcenter QScrollBar::add-line, #lrcenter QScrollBar::sub-line { width: 0; height: 0; }
+QTreeWidget#lrtree QScrollBar::add-page, QTreeWidget#lrtree QScrollBar::sub-page, #lrcenter QScrollBar::add-page, #lrcenter QScrollBar::sub-page { background: none; }
 """
 
 
@@ -144,6 +170,129 @@ class Task(QThread):
         except Exception as e:
             traceback.print_exc()
             self.done.emit(None, f"{type(e).__name__}: {e}")
+
+
+class PanelTree(QTreeWidget):
+    """라이브러리 탭의 왼쪽 트리. 어두운 바탕에, 하위 줄을 가진 맨 윗줄(역할·분류·폴더 …)은 접히는 패널의 머리글처럼 띠로 그린다."""
+    HEAD, HEAD_TOP, HEAD_BOTTOM, PICKED, ARROW = "#3a3a3a", "#4a4a4a", "#1c1c1c", "#5a5a5a", "#b8b8b8"
+
+    def is_head(self, index):
+        return not index.parent().isValid() and self.model().hasChildren(index)
+
+    def drawRow(self, painter, option, index):
+        row = QRect(0, option.rect.top(), self.viewport().width(), option.rect.height())   # 화살표 자리까지 줄 전체
+        if self.is_head(index):
+            painter.fillRect(row, QColor(self.HEAD))
+            painter.fillRect(QRect(row.left(), row.top(), row.width(), 1), QColor(self.HEAD_TOP))
+            painter.fillRect(QRect(row.left(), row.bottom(), row.width(), 1), QColor(self.HEAD_BOTTOM))
+        elif self.selectionModel().isSelected(index):
+            painter.fillRect(row, QColor(self.PICKED))
+        super().drawRow(painter, option, index)
+
+    def drawBranches(self, painter, rect, index):
+        if not self.model().hasChildren(index):
+            return
+        x, y = rect.right() - 9.0, rect.center().y() + 0.5   # 펼침 세모: 접혔으면 ▶, 펼쳤으면 ▼
+        tri = ([QPointF(x - 4, y - 2.5), QPointF(x + 4, y - 2.5), QPointF(x, y + 3.5)] if self.isExpanded(index)
+               else [QPointF(x - 2.5, y - 4), QPointF(x + 3.5, y), QPointF(x - 2.5, y + 4)])
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self.ARROW))
+        painter.drawPolygon(QPolygonF(tri))
+        painter.restore()
+
+
+class PanelRow(QStyledItemDelegate):
+    """왼쪽 트리의 한 줄: 이름은 왼쪽, 개수("이름  12 (제안 3)"의 뒷부분)는 오른쪽 끝에 옅게."""
+
+    def __init__(self, tree):
+        super().__init__(tree)
+        self.tree = tree
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(max(size.height(), option.fontMetrics.height() + (9 if self.tree.is_head(index) else 6)))
+        return size
+
+    def paint(self, painter, option, index):
+        head, picked = self.tree.is_head(index), bool(option.state & QStyle.State_Selected)
+        name, sep, tail = (index.data() or "").rpartition("  ")
+        if not sep or not (tail[:1].isdigit() or tail[:1] in "(✎☁"):
+            name, tail = index.data() or "", ""
+        elif "  " in name and name.rpartition("  ")[2][:1].isdigit():   # "폴더  12  ✎" 처럼 표지가 더 붙은 줄
+            name, _, more = name.rpartition("  ")
+            tail = f"{more}  {tail}"
+        painter.save()
+        font = QFont(option.font)
+        font.setBold(head)
+        painter.setFont(font)
+        dim = index.data(Qt.ForegroundRole) is not None   # 프로그램이 흐리게 칠한 줄 (아직 못 읽은 파일 등)
+        r = option.rect.adjusted(2, 0, -8, 0)
+        if tail:
+            painter.setPen(QColor("#e4e4e4" if picked else "#8f8f8f"))
+            painter.drawText(r, Qt.AlignRight | Qt.AlignVCenter, tail)
+            r.setRight(r.right() - painter.fontMetrics().horizontalAdvance(tail) - 8)
+        painter.setPen(QColor("#ffffff" if picked else "#e0e0e0" if head else "#8f8f8f" if dim else "#c4c4c4"))
+        painter.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, painter.fontMetrics().elidedText(name, Qt.ElideRight, r.width()))
+        painter.restore()
+
+
+class CellDelegate(QStyledItemDelegate):
+    """라이브러리 탭 목록의 한 칸: 회색 칸, 왼쪽 위에 옅은 순번, 가운데 그림, 아래에 글. 고른 칸은 밝은 회색.
+    상태가 있는 칸(구버전·덱에서 고침·충돌, 라이브러리에 없는 장)은 그림의 띠에 더해 칸 아래에 그 색의 줄을 긋는다."""
+    CELL, PICKED, EDGE, INK = "#6e6e6e", "#a9a9a9", "#2a2a2a", "#141414"
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+
+    def sizeHint(self, option, index):
+        if self.view.viewMode() == QListWidget.IconMode:
+            return self.view.gridSize()
+        return QSize(240, self.view.iconSize().height() + 10)
+
+    def paint(self, painter, option, index):
+        picked = bool(option.state & QStyle.State_Selected)
+        r = option.rect.adjusted(0, 0, -1, -1)
+        painter.save()
+        painter.fillRect(option.rect, QColor(self.PICKED if picked else self.CELL))
+        painter.setPen(QColor(self.EDGE))
+        painter.drawRect(r)
+        mark = index.data(Qt.ForegroundRole)   # 상태 색 (프로그램이 글자색으로 넣어 둔 것)
+        if mark is not None:
+            painter.fillRect(QRect(r.left() + 1, r.bottom() - 3, r.width() - 1, 3), mark.color())
+        icon, size = index.data(Qt.DecorationRole), self.view.iconSize()
+        grid = self.view.viewMode() == QListWidget.IconMode
+        number = QFont(option.font)
+        number.setPixelSize(20 if grid else 15)
+        number.setBold(True)
+        painter.setFont(number)
+        painter.setPen(QColor("#c6c6c6" if picked else "#8a8a8a"))
+        if grid:
+            painter.drawText(r.adjusted(6, 0, 0, 0), Qt.AlignLeft | Qt.AlignTop, str(index.row() + 1))
+            box = QRect(r.left() + (r.width() - size.width()) // 2, r.top() + 24, size.width(), size.height())
+            text = QRect(r.left() + 5, box.bottom() + 5, r.width() - 9, r.bottom() - box.bottom() - 9)
+            flags = Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap
+        else:
+            painter.drawText(QRect(r.left(), r.top(), 40, r.height()), Qt.AlignCenter, str(index.row() + 1))
+            box = QRect(r.left() + 42, r.top() + (r.height() - size.height()) // 2, size.width(), size.height())
+            text = QRect(box.right() + 10, r.top() + 2, r.right() - box.right() - 14, r.height() - 4)
+            flags = Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap
+        pm = icon.pixmap(size) if isinstance(icon, QIcon) and not icon.isNull() else None
+        if pm is not None and not pm.isNull():
+            w, h = round(pm.width() / pm.devicePixelRatio()), round(pm.height() / pm.devicePixelRatio())
+            at = QRect(box.left() + (box.width() - w) // 2, box.top() + (box.height() - h) // 2, w, h)
+            painter.drawPixmap(at.topLeft(), pm)
+            painter.setPen(QColor("#1c1c1c"))
+            painter.drawRect(at.adjusted(-1, -1, 0, 0))
+        else:
+            painter.fillRect(box, QColor("#5c5c5c"))
+        painter.setFont(option.font)
+        painter.setPen(QColor(self.INK))
+        painter.setClipRect(text)
+        painter.drawText(text, flags, index.data() or "")
+        painter.restore()
 
 
 def human_size(n):
@@ -859,7 +1008,10 @@ class Main(QMainWindow):
     # ---------- 라이브러리 탭 ----------
 
     def build_library_tab(self):
-        self.tree = QTreeWidget()
+        self.tree = PanelTree()
+        self.tree.setObjectName("lrtree")
+        self.tree.setItemDelegate(PanelRow(self.tree))
+        self.tree.setIndentation(16)
         self.tree.setHeaderHidden(True)
         self.tree.currentItemChanged.connect(self.tree_changed)
         self.tree.itemDoubleClicked.connect(self.open_tree_file)   # 파일 줄을 더블클릭하면 그 덱을 연다
@@ -875,6 +1027,9 @@ class Main(QMainWindow):
                                   "표기가 다른 말(엑셀 ↔ Excel)이나 오타가 있어도 찾습니다. 글자가 그대로 맞는 것이 먼저 나옵니다.")
         self.b_meaning.toggled.connect(self.meaning_toggled)
         self.search.installEventFilter(self)   # ↓ = 목록으로, Esc = 지우기
+        pal = self.search.palette()
+        pal.setColor(QPalette.PlaceholderText, QColor("#8f8f8f"))   # 어두운 검색 칸에서 안내 글이 보이게
+        self.search.setPalette(pal)
         self.sort = QComboBox()
         self.sort.addItems(["기본 순서", "최근 개정순", "많이 쓰인 순", "최근에 쓴 순", "제목순", "용량 큰 순"])
         self.sort.setToolTip("목록을 놓는 순서.\n기본 순서 = 분류·ID 순 (파일 보기에서는 덱의 순서)\n최근 개정순 = 최신 Rev 의 내용이 처음 나온 날이 늦은 것부터\n"
@@ -888,7 +1043,35 @@ class Main(QMainWindow):
         self.size_box.setCurrentIndex(min(int(self.settings.get("thumb", 1)), 3))
         self.size_box.currentIndexChanged.connect(self.view_changed)
         self.grid = QListWidget()
+        self.grid.setItemDelegate(CellDelegate(self.grid))
+        self.grid.setUniformItemSizes(False)
         self.apply_thumb_size()
+        # 썸네일 크기: 목록 아래의 미는 막대(작게·보통·크게)와 [목록]. 값은 지금까지처럼 size_box 가 쥔다 (0~2 = 크기, 3 = 목록)
+        self.size_slider = QSlider(Qt.Horizontal)
+        self.size_slider.setRange(0, 2)
+        self.size_slider.setPageStep(1)
+        self.size_slider.setFixedWidth(120)
+        self.size_slider.setToolTip("썸네일의 크기: 작게 · 보통 · 크게")
+        self.b_rows = QPushButton("목록")
+        self.b_rows.setCheckable(True)
+        self.b_rows.setToolTip("작은 그림 옆에 글을 놓아 한 화면에 더 많이 보여 줍니다.")
+
+        def show_size(i):   # size_box 의 값을 막대와 [목록]에 비춘다
+            for wdg in (self.size_slider, self.b_rows):
+                wdg.blockSignals(True)
+            self.b_rows.setChecked(i == 3)
+            if i < 3:
+                self.size_slider.setValue(i)
+            self.size_slider.setEnabled(i < 3)
+            for wdg in (self.size_slider, self.b_rows):
+                wdg.blockSignals(False)
+
+        show_size(self.size_box.currentIndex())
+        if self.size_box.currentIndex() == 3:
+            self.size_slider.setValue(1)
+        self.size_box.currentIndexChanged.connect(show_size)
+        self.size_slider.valueChanged.connect(self.size_box.setCurrentIndex)
+        self.b_rows.toggled.connect(lambda on: self.size_box.setCurrentIndex(3 if on else self.size_slider.value()))
         self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
         self.grid.customContextMenuRequested.connect(lambda pos: self.grid.itemAt(pos) and self.grid_menu(self.grid.itemAt(pos)).exec(self.grid.viewport().mapToGlobal(pos)))
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -915,14 +1098,31 @@ class Main(QMainWindow):
         self.pp_row.addStretch()
         self.pp_note = QVBoxLayout()     # 좁은 창일 때 '넣을 곳' 안내가 오는 곳
         center = QWidget()
+        center.setObjectName("lrcenter")
+        center.setAttribute(Qt.WA_StyledBackground, True)
         lay = QVBoxLayout(center)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.search_row = QHBoxLayout()
+        lay.setSpacing(4)
+        top_bar = QFrame()   # 위 줄: 찾기
+        top_bar.setObjectName("lrbar")
+        self.search_row = QHBoxLayout(top_bar)
+        self.search_row.setContentsMargins(6, 4, 6, 4)
         self.search_row.addWidget(self.search, 1)
         self.search_row.addWidget(self.b_meaning)
-        self.search_row.addWidget(self.sort)
-        self.search_row.addWidget(self.size_box)
-        lay.addLayout(self.search_row)
+        lay.addWidget(top_bar)
+        self.size_box.hide()   # 값만 쥐고 화면에는 막대와 [목록]이 대신 나온다
+        self.size_box.setParent(center)
+        bottom_bar = QFrame()   # 아래 줄: 정렬, 썸네일 크기
+        bottom_bar.setObjectName("lrbar")
+        bottom = QHBoxLayout(bottom_bar)
+        bottom.setContentsMargins(6, 3, 6, 3)
+        size_label = QLabel("썸네일")
+        size_label.setObjectName("muted")
+        bottom.addWidget(self.sort)
+        bottom.addStretch()
+        bottom.addWidget(size_label)
+        bottom.addWidget(self.size_slider)
+        bottom.addWidget(self.b_rows)
         # 비슷한 슬라이드 보기·뜻으로 찾기일 때 목록 위에 뜨는 띠: 무엇을 보는 중인지, 모델이 없으면 받기, 닫기
         self.sim_bar = QFrame()
         self.sim_bar.setObjectName("simbar")
@@ -942,8 +1142,12 @@ class Main(QMainWindow):
         bar.addWidget(b_sim_close)
         self.sim_bar.hide()
         lay.addWidget(self.sim_bar)
+        self.count_label.setContentsMargins(6, 0, 6, 0)
         lay.addWidget(self.count_label)
-        lay.addWidget(self.grid)
+        lay.addWidget(self.grid, 1)
+        lay.addWidget(bottom_bar)
+        self.pp_row.setContentsMargins(6, 0, 6, 0)
+        self.pp_note.setContentsMargins(6, 0, 6, 4)
         lay.addLayout(self.pp_row)
         lay.addLayout(self.pp_note)
 
@@ -2615,7 +2819,7 @@ class Main(QMainWindow):
 
     # ---------- 보기: 정렬·썸네일 크기, 즐겨찾기·모음, 키워드·메모, 오른쪽 클릭 메뉴 ----------
 
-    THUMB = ((160, 90, 178, 150), (256, 144, 284, 210), (384, 216, 412, 286))   # 작게·보통·크게: 그림 가로·세로, 칸 가로·세로
+    THUMB = ((160, 90, 178, 176), (256, 144, 284, 236), (384, 216, 412, 310))   # 작게·보통·크게: 그림 가로·세로, 칸 가로·세로
 
     def apply_thumb_size(self):
         i = self.size_box.currentIndex()
@@ -2629,7 +2833,7 @@ class Main(QMainWindow):
             self.grid.setViewMode(QListWidget.IconMode)
             self.grid.setIconSize(QSize(width, height))
             self.grid.setGridSize(QSize(cell_w, cell_h))
-            self.grid.setSpacing(6)
+            self.grid.setSpacing(0)   # 칸끼리 붙여 놓는다 (칸의 테두리는 CellDelegate 가 그린다)
         self.grid.setResizeMode(QListWidget.Adjust)   # 보기 방식을 바꾸면 아래 셋이 기본값으로 돌아가므로 다시 정한다
         self.grid.setMovement(QListWidget.Static)
         self.grid.setWordWrap(True)
@@ -3791,6 +3995,12 @@ class Main(QMainWindow):
             b.clicked.connect(lambda _=False, t=text, p=preview, a=apply: self.run_command(t, p, a))
             row.addWidget(b)
             self.s_buttons.append(b)
+        # [구버전 최신화]: 표에서 구버전인 줄을 골랐으면 그것만, 고르지 않았으면 교체 대상 덱 전체. 버튼의 글이 어느 쪽인지 알려 준다
+        self.b_update_old = self.s_buttons[-1]
+        self.b_update_old.clicked.disconnect()
+        self.b_update_old.clicked.connect(self.update_old)
+        self.s_table.itemSelectionChanged.connect(self.show_update_old)
+        self.show_update_old()
         for text, tip, fn in (("선택한 것 비교…", "표에서 고른 줄의 덱에 든 것과 라이브러리 최신을 나란히 놓고 봅니다.", self.compare_status),
                               ("교체 되돌리기…", "덱을 고치기 직전의 백업(덱마다 가장 최근 1개)으로 되돌립니다.", self.open_backups),
                               ("작업 기록…", "등록·개정·교체·제외 등 지금까지 한 일을 봅니다.", lambda: LogDialog(self).exec())):
@@ -3853,6 +4063,8 @@ class Main(QMainWindow):
         self.s_count.setText(f"보이는 줄 {sum(shown.values())} / 전체 {len(self.status_rows)}" + (f"  ({' · '.join(parts)})" if parts else ""))
         if self.s_table.currentRow() >= 0 and self.s_table.isRowHidden(self.s_table.currentRow()):
             self.s_table.clearSelection()
+        if hasattr(self, "b_update_old"):
+            self.show_update_old()   # 가려진 줄은 고른 것으로 치지 않는다
 
 
     def fill_status(self):
@@ -3866,6 +4078,7 @@ class Main(QMainWindow):
             ORDER BY u.state = '충돌' DESC, u.state = '로컬수정', d.updatable DESC, u.deck_path, u.slide_index""").fetchall()   # 충돌이 맨 위, 저절로 처리될 로컬수정은 맨 아래
         fill(self.s_table, [r[:8] for r in rows], state_col=0)
         self.status_rows = [(r[8], r[2], r[0]) for r in rows]
+        self.show_update_old()
         for i, r in enumerate(rows):
             if (r[8], r[2]) in getattr(self, "copied", ()):   # 같은 덱에 이 ID 의 원래 내용이 그대로 있다 → 복제해서 고친 장일 수 있다
                 self.s_table.item(i, 0).setText("복제 후 수정?")
@@ -3880,6 +4093,26 @@ class Main(QMainWindow):
             + "\n덱에서 고친 슬라이드('덱에서 고침', 표의 맨 아래)는 [다시 스캔] 때 자동으로 새 Rev 가 되므로 따로 할 일이 없습니다. "
               "'충돌'(표의 맨 위)은 구버전을 고친 경우처럼 자동으로 정할 수 없는 것입니다. "
               "줄을 골라 오른쪽 버튼으로 정하거나, 고친 내용을 버리려면 라이브러리 탭의 사용처 표에서 최신 슬라이드로 교체하세요.")
+
+    def picked_old(self):
+        """현황 표에서 고른 줄 가운데 구버전인 것 [(덱, 슬라이드 번호)]. 거름으로 가려진 줄은 뺀다."""
+        rows = sorted({x.row() for x in self.s_table.selectedIndexes()})
+        return [(self.status_rows[i][0], self.status_rows[i][1]) for i in rows
+                if i < len(self.status_rows) and self.status_rows[i][2] == "구버전" and not self.s_table.isRowHidden(i)]
+
+    def show_update_old(self):
+        n = len(self.picked_old())
+        self.b_update_old.setText(f"구버전 최신화: 고른 {n}장" if n else "구버전 최신화: 교체 대상 덱 전체")
+        self.b_update_old.setToolTip("표에서 고른 구버전 줄만 라이브러리 최신으로 바꿉니다. 교체 대상 폴더 밖의 덱이어도 직접 골랐으므로 바꿉니다." if n else
+                                     "교체 대상 폴더의 덱에 든 구버전을 모두 최신으로 바꿉니다. 일부만 바꾸려면 표에서 구버전인 줄을 먼저 고르세요 (Ctrl·Shift 로 여러 줄).")
+
+    def update_old(self):
+        """[구버전 최신화]: 표에서 구버전인 줄을 골랐으면 그 장만, 고른 것이 없으면 교체 대상 덱의 구버전 전체."""
+        targets = self.picked_old()
+        if targets:
+            return self.replace_targets(targets)
+        self.run_command("구버전 최신화 (교체 대상 덱 전체)", lambda c, d, lib: slidelib.update(c, d, lib, "", [], False, False),
+                         lambda c, d, lib: slidelib.update(c, d, lib, "", [], False, True))
 
     def resolve_selected(self, title, mode):
         """충돌인 슬라이드를 사용자가 정한 대로 처리한다: 새 Rev 로 올리거나, 별개의 새 슬라이드로 만든다."""
