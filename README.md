@@ -1,8 +1,54 @@
 # SlideLib
 
+**English** · [한국어](#한국어)
+
+A personal slide library for PowerPoint. It collects the slides scattered across your decks into one place, tracks which revision of each slide sits in which deck, and replaces outdated copies with the latest one.
+
+It is for people who maintain dozens of decks and keep reusing and editing the same slides. If you only have a few decks, you do not need it.
+
+![Library tab, dark mode](docs/library-dark.png)
+
+## What it does
+
+- **Scan = register.** Point it at your presentation folders. Every slide gets an ID and a revision number, and a hidden tag is written into the slide so it can still be recognised after it is edited or copied.
+- **Where is it used.** For each slide: which decks contain it, at which position, and whether that copy is the latest revision, an older one, edited in the deck, or in conflict.
+- **Replace with the latest.** Swap outdated slides in your working decks, after a side-by-side comparison. Decks are backed up first and a replacement can be undone.
+- **Deck builder.** Pick slides from the library to assemble a new deck. It suggests what to add next, based on how slides were used together in past decks.
+- **Similar slides and search by meaning.** Finds slides with similar text, or slides that were used together, even when the wording differs.
+- **Works with open PowerPoint.** Insert a library slide into the deck you are editing, find the slide you are looking at, and scan decks without closing them.
+- **Light and dark mode.** Follows the Windows setting, or choose one.
+
+| A deck, slide by slide | Before replacing |
+|---|---|
+| ![Deck view](docs/deck-view.png) | ![Compare](docs/compare.png) |
+| **Deck builder with suggestions** | **Everything that is out of date** |
+| ![Deck builder](docs/deck-builder.png) | ![Status tab](docs/status.png) |
+
+The screenshots use made-up example decks.
+
+## Download
+
+Get `SlideLib.exe` from the [Releases](https://github.com/system07uk/SlideLib/releases) page. No installation is needed. On first start, a setup wizard asks for a library folder and your presentation folders.
+
+- Requires **Windows** and **desktop PowerPoint** (PowerPoint is used to extract slides, replace them, and render thumbnails).
+- The exe is not code-signed, so Windows SmartScreen may warn on first run ("More info" → "Run anyway").
+- **The user interface and messages are in Korean.** There is no English UI yet.
+- Slide content never leaves your PC. The only network access is a one-time download of a small embedding model (about 120 MB, from Hugging Face) when you press the "get model" button; the program works without it.
+- It is a personal tool. Try it on copies before using it on decks that matter.
+
+To run from source: `pip install -r requirements.txt`, then `python slidelib_app.py` (Python 3.12 or later).
+
+Licensed under MIT. Third-party components bundled in the exe are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+---
+
+## 한국어
+
 PowerPoint 덱 여러 개에 흩어진 슬라이드를 한 곳에 모아, 어느 덱에 어떤 판(Rev)이 들어 있는지 추적하고 구버전을 최신으로 바꿔 주는 개인용 슬라이드 라이브러리입니다.
 
 덱을 수십 개 관리하면서 같은 슬라이드를 고쳐 가며 다시 쓰는 사람을 위한 도구입니다. 덱이 몇 개뿐이라면 필요하지 않습니다.
+
+위의 화면 그림은 지어낸 예시 덱으로 만든 것입니다.
 
 ## 하는 일
 
@@ -15,12 +61,17 @@ PowerPoint 덱 여러 개에 흩어진 슬라이드를 한 곳에 모아, 어느
 - **한눈에 보이는 상태**: 목록의 칸마다 번호 옆에 상태를 적습니다. 폴더·파일을 고르면 그곳에 든 것이 최신인지 구버전인지와 그 Rev 를 쓰는 곳의 수, 그 밖의 보기에서는 Rev 의 수와 아직 쓰이고 있는 옛 Rev (`구버전 R01 3개`)
 - **밝은 화면 · 어두운 화면**: Windows 설정을 따르거나 [⋯] → 화면 색 에서 고릅니다
 
-## 필요한 것
+## 받아서 쓰기
 
-- Windows, 데스크톱 PowerPoint (슬라이드 추출·교체·썸네일에 PowerPoint 를 씁니다)
-- Python 3.12 이상
+[Releases](https://github.com/system07uk/SlideLib/releases) 에서 `SlideLib.exe` 를 받아 실행합니다. 설치는 필요 없습니다. 처음 켜면 마법사가 라이브러리 폴더, 발표자료 폴더, 분류 규칙을 묻습니다.
 
-## 설치와 실행
+- Windows 와 데스크톱 PowerPoint 가 필요합니다 (슬라이드 추출·교체·썸네일에 PowerPoint 를 씁니다)
+- 서명하지 않은 exe 라서 처음 실행할 때 Windows 가 경고할 수 있습니다 ("추가 정보" → "실행")
+- 설정은 exe 옆의 `slidelib_config.json` 에 적힙니다. exe 를 둘 폴더를 하나 정해 두고 쓰세요
+
+## 코드로 실행하기
+
+Python 3.12 이상이 필요합니다.
 
 ```
 pip install -r requirements.txt
@@ -29,7 +80,7 @@ python slidelib_app.py
 
 가상 환경을 권합니다. 이 폴더에 `.venv` 를 만들면(`python -m venv .venv` 뒤 `.venv\Scripts\pip install -r requirements.txt`) bat 파일들이 그것을 먼저 씁니다. exe 도 가상 환경에서 만들어야 PC 에 깔린 다른 패키지가 딸려 들어가지 않습니다.
 
-`SlideLib 실행.bat` 을 더블클릭해도 됩니다. 처음 켜면 마법사가 라이브러리 폴더, 발표자료 폴더, 분류 규칙을 묻습니다.
+`SlideLib 실행.bat` 을 더블클릭해도 됩니다.
 
 exe 하나로 묶으려면 `SlideLib exe 만들기.bat` 을 실행합니다 (`dist\SlideLib.exe`).
 
@@ -52,7 +103,7 @@ exe 하나로 묶으려면 `SlideLib exe 만들기.bat` 을 실행합니다 (`di
 
 ## 라이선스
 
-MIT ([LICENSE](LICENSE)). exe 로 묶어 배포할 때는 함께 담기는 PySide6(Qt, LGPL)의 고지를 같이 넣어야 합니다.
+MIT ([LICENSE](LICENSE)). exe 에 함께 담기는 것들의 라이선스는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 에 적었습니다.
 
 ## 쓰는 것
 
