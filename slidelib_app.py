@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import socket
+import string
 import stat
 import sys
 import time
@@ -40,11 +41,49 @@ import slidelib_sync as sy  # noqa: E402
 from lxml import etree  # noqa: E402
 from slidelib_scan import NS, scan_deck  # noqa: E402
 
-STATE_COLOR = {"최신": "#1a7f37", "구버전": "#c2570c", "로컬수정": "#0b62c4", "충돌": "#c0182b"}
-STATE_BG = {"구버전": "#fde9d9", "로컬수정": "#dfeafb", "충돌": "#fbdcdc"}   # 상태 칸·목록 칸의 옅은 바탕 (글씨색만으로는 눈에 덜 띈다)
+# 화면의 색은 모두 여기서 정한다: 이름 → (밝은 화면, 어두운 화면). 쓰는 쪽은 C["이름"] 으로 지금 색을 읽는다.
+# 새 색이 필요하면 여기에 두 벌을 함께 넣는다 (한쪽만 정하면 다른 화면에서 글씨가 안 보이는 일이 생긴다).
+THEMES = {
+    # 창과 일반 위젯
+    "win": ("#f4f5f7", "#2b2b2b"), "top": ("#ffffff", "#232323"), "base": ("#ffffff", "#333333"), "field": ("#ffffff", "#1f1f1f"),
+    "line": ("#d5d9e0", "#1a1a1a"), "line2": ("#b9c0cc", "#5e5e5e"), "rule": ("#e3e6ec", "#434343"), "head": ("#eceef2", "#3c3c3c"),
+    "text": ("#1b2330", "#dcdcdc"), "strong": ("#0d1320", "#ffffff"), "muted": ("#5d6778", "#a6a6a6"), "faint": ("#8a94a6", "#868686"),
+    "btn": ("#ffffff", "#3f3f3f"), "btn_hover": ("#eef3fb", "#4d4d4d"),
+    "accent": ("#1f5fbf", "#2f6fd0"), "accent_off": ("#9db5dc", "#46597a"), "accent_off_text": ("#ffffff", "#b9c3d6"),
+    "link": ("#1f5fbf", "#8fbcff"), "link_hover": ("#0b3d91", "#b8d4ff"), "link_off": ("#9db5dc", "#5b6f8c"), "link_off_line": ("#c5d3ea", "#46597a"),
+    "sel": ("#d6e5fb", "#3f5878"), "sel_text": ("#0d1320", "#ffffff"),
+    "on": ("#d6e5fb", "#c9a227"), "on_line": ("#1f5fbf", "#c9a227"), "on_text": ("#0b3d91", "#1c1c1c"),   # 켜 둔 단추 (어두운 화면에서는 금색)
+    "sim": ("#eef3fb", "#38465a"), "sim_line": ("#c5d3ea", "#5b6f8c"), "chip": ("#e6e9ef", "#484848"), "chip_text": ("#3b4658", "#d4d4d4"),
+    "danger": ("#c0182b", "#ff8080"), "todo": ("#fff8e1", "#3f3718"), "todo_line": ("#f0d58c", "#6e5d1f"),
+    "well": ("#ffffff", "#1f1f1f"), "ph": ("#f3f4f6", "#3a3a3a"), "page_bg": ("#f3f4f6", "#3a3a3a"),
+    "rev_here": ("#fff3bf", "#5a4c16"), "target": ("#fde9d9", "#553a22"),
+    # 라이브러리 탭의 왼쪽 트리
+    "tree": ("#eceef2", "#2f2f2f"), "tree_edge": ("#cfd4dc", "#111111"),
+    "tree_head": ("#dfe2e8", "#3a3a3a"), "tree_head_top": ("#f4f5f8", "#4a4a4a"), "tree_head_bottom": ("#c5cad3", "#1c1c1c"),
+    "tree_pick": ("#c6dbf8", "#5a5a5a"), "tree_arrow": ("#677184", "#b8b8b8"),
+    "tree_text": ("#2a3342", "#c4c4c4"), "tree_head_text": ("#0d1320", "#e0e0e0"), "tree_pick_text": ("#0b2a5e", "#ffffff"),
+    "tree_count": ("#7a8496", "#8f8f8f"), "tree_pick_count": ("#34507f", "#e4e4e4"), "tree_dim": ("#98a1b0", "#8f8f8f"),
+    # 라이브러리 탭의 가운데 (썸네일 칸)
+    "center": ("#d5d9e0", "#4a4a4a"), "center_text": ("#3a4354", "#d0d0d0"), "center_muted": ("#5d6778", "#b4b4b4"),
+    "bar": ("#e6e9ee", "#333333"), "bar_line": ("#c5cad3", "#1c1c1c"),
+    "cell": ("#eef0f3", "#6e6e6e"), "cell_pick": ("#bdd5f7", "#a9a9a9"), "cell_edge": ("#bfc5cf", "#2a2a2a"), "cell_ink": ("#1b2330", "#141414"),
+    "cell_num": ("#a9b1be", "#8a8a8a"), "cell_pick_num": ("#6f8fc0", "#c6c6c6"), "thumb_edge": ("#8f98a8", "#1c1c1c"), "cell_empty": ("#d0d5dd", "#5c5c5c"),
+    "scroll": ("#dfe2e8", "#2a2a2a"), "scroll_handle": ("#a9b1be", "#6a6a6a"),
+}
+STATE_THEMES = {   # 상태 글자색과 그 옅은 바탕: (밝은 화면, 어두운 화면)
+    "최신": (("#1a7f37", None), ("#6fd08a", None)), "구버전": (("#c2570c", "#fde9d9"), ("#f5a05c", "#553a22")),
+    "로컬수정": (("#0b62c4", "#dfeafb"), ("#7db8ff", "#243a55")), "충돌": (("#c0182b", "#fbdcdc"), ("#ff8080", "#552a2a")),
+}
+C = {k: v[0] for k, v in THEMES.items()}   # 지금 쓰는 색 (set_theme 이 바꾼다)
+DARK = False                                # 지금 어두운 화면인가
+THEME_FIXED = None                          # 시험이 use_light 로 고정해 두었으면 그 이름 (저장된 설정을 따르지 않는다)
+STATE_COLOR = {k: v[0][0] for k, v in STATE_THEMES.items()}
+STATE_BG = {k: v[0][1] for k, v in STATE_THEMES.items() if v[0][1]}   # 상태 칸·목록 칸의 옅은 바탕 (글씨색만으로는 눈에 덜 띈다)
+STATE_SOLID = {"최신": "#1a7f37", "구버전": "#c2570c", "로컬수정": "#0b62c4", "충돌": "#c0182b"}   # 그림 위의 띠 (흰 글씨를 얹으므로 화면 색과 상관없이 같다)
 STATE_TIP = {"로컬수정": "덱에서 고친 슬라이드. 다음 [다시 스캔] 때 자동으로 새 Rev 가 되므로 따로 할 일이 없습니다",
              "충돌": "자동으로 정할 수 없는 것: 구버전을 덱에서 고쳤거나, 두 덱이 같은 Rev 를 서로 다르게 고친 것. 현황 탭에서 정합니다"}
 SID = Qt.UserRole
+BADGE = SID + 6  # 목록 칸의 머리(번호 옆)에 적는 것: (상태 글, 색, 개수 글, 그림에 테두리를 두르는가)
 PAGE = SID + 3   # 덱 보기에서 라이브러리에 없는 장(표지·간지·제외·미등록)의 칸: 그 장의 정보 (dict)
 PAGE_COLOR = {"rule": "#6b7280", "removed": "#7c3aed", "new": "#0e7490"}   # 등록 규칙으로 뺀 장 / 직접 제외한 내용 / 아직 등록 안 됨
 
@@ -52,19 +91,35 @@ PAGE_COLOR = {"rule": "#6b7280", "removed": "#7c3aed", "new": "#0e7490"}   # 등
 def placeholder(text):
     """아직 그림이 없을 때 대신 보이는 회색 바탕 (썸네일과 같은 640×360)."""
     pm = QPixmap(640, 360)
-    pm.fill(QColor("#f3f4f6"))
+    pm.fill(QColor(C["ph"]))
     p = QPainter(pm)
     font = p.font()
     font.setPixelSize(30)
     p.setFont(font)
-    p.setPen(QColor("#8a94a6"))
+    p.setPen(QColor(C["faint"]))
     p.drawText(pm.rect().adjusted(20, 60, -20, -20), Qt.AlignCenter | Qt.TextWordWrap, text)
     p.end()
     return pm
 
 
-REV_HERE = "#fff3bf"   # 개정 이력 표에서 '이 덱에 든 Rev' 줄의 바탕
-TARGET_BG = "#fde9d9"  # 사용처 표에서 '교체 대상'(구버전이고 교체 대상 폴더의 덱) 줄의 바탕. 줄 전체를 칠하는 색은 이것 하나뿐이다
+LIST_THUMB = (384, 216)   # 목록 칸에 그리는 가장 큰 크기 (Main.THUMB 의 '크게'). 목록용 그림은 이보다 크게 들고 있지 않는다
+
+
+def list_pixmap(pm):
+    """목록 칸에 쓸 그림: 가장 크게 보는 크기로 줄인다 (화면 배율만큼은 더 크게).
+
+    썸네일 파일은 640×360 인데 풀어서 들고 있으면 한 장에 0.9MB 다. 수천 장을 그대로 올리면 수 GB 가 된다.
+    크게 보기·비교 화면은 그때그때 파일에서 읽으므로 이것과 상관없다.
+    """
+    if pm.isNull():
+        return pm
+    ratio = max((s.devicePixelRatio() for s in QApplication.screens()), default=1.0)
+    width, height = round(LIST_THUMB[0] * ratio), round(LIST_THUMB[1] * ratio)
+    if pm.width() <= width and pm.height() <= height:
+        return pm
+    return pm.scaled(width, height, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
 
 
 def paint_badge(pm, text, color):
@@ -89,67 +144,106 @@ def paint_badge(pm, text, color):
     p.end()
     return pm
 
-STYLE = """
+STYLE_TEMPLATE = """
 QWidget { font-family: 'Malgun Gothic'; font-size: 10pt; }
-QMainWindow, QTabWidget::pane { background: #f6f7f9; }
-QListWidget, QTreeWidget, QTableWidget, QPlainTextEdit { background: white; border: 1px solid #d5d9e0; }
-QListWidget::item:selected, QTreeWidget::item:selected { background: #dbe8fb; color: #111; }
-QTableWidget::item:selected { background: #1f5fbf; color: white; }   /* 바탕을 칠한 줄(교체 대상 등)도 고른 것이 분명히 보이게 */
-QPushButton { padding: 5px 12px; border: 1px solid #b9c0cc; border-radius: 4px; background: white; }
-QPushButton:hover { background: #eef3fb; }
-QPushButton#primary { background: #1f5fbf; color: white; border-color: #1f5fbf; font-weight: bold; }
-QPushButton#primary:disabled { background: #9db5dc; border-color: #9db5dc; }
-QLineEdit { padding: 5px; border: 1px solid #b9c0cc; border-radius: 4px; background: white; }
+QMainWindow, QTabWidget::pane { background: $win; }
+QListWidget, QTreeWidget, QTableWidget, QPlainTextEdit { background: $base; color: $text; border: 1px solid $line; }
+QListWidget::item:selected, QTreeWidget::item:selected { background: $sel; color: $sel_text; }
+QTableWidget { gridline-color: $rule; }
+QTableWidget::item:selected { background: $accent; color: white; }   /* 바탕을 칠한 줄(교체 대상 등)도 고른 것이 분명히 보이게 */
+QPushButton { padding: 5px 12px; border: 1px solid $line2; border-radius: 4px; background: $btn; color: $text; }
+QPushButton:hover { background: $btn_hover; }
+QPushButton:disabled { color: $faint; }
+QPushButton#primary { background: $accent; color: white; border-color: $accent; font-weight: bold; }
+QPushButton#primary:disabled { background: $accent_off; border-color: $accent_off; color: $accent_off_text; }
+QLineEdit { padding: 5px; border: 1px solid $line2; border-radius: 4px; background: $field; color: $text; }
 QLabel#h1 { font-size: 13pt; font-weight: bold; }
 QLabel#h2 { font-weight: bold; }
-QFrame#top { background: white; border-bottom: 1px solid #d5d9e0; }
-QFrame#rule { background: #e3e6ec; }
-QTabBar#maintabs::tab { padding: 8px 18px; border: none; border-bottom: 3px solid transparent; color: #667085; background: transparent; }
-QTabBar#maintabs::tab:selected { color: #111; font-weight: bold; border-bottom: 3px solid #1f5fbf; }
-QTabBar#maintabs::tab:hover { color: #111; }
-QPushButton#accent { color: #1f5fbf; border-color: #1f5fbf; font-weight: bold; }
-QPushButton#accent:disabled { color: #9db5dc; border-color: #c5d3ea; }
+QFrame#top { background: $top; border-bottom: 1px solid $line; }
+QFrame#rule { background: $rule; }
+QTabBar#maintabs::tab { padding: 8px 18px; border: none; border-bottom: 3px solid transparent; color: $muted; background: transparent; }
+QTabBar#maintabs::tab:selected { color: $strong; font-weight: bold; border-bottom: 3px solid $accent; }
+QTabBar#maintabs::tab:hover { color: $strong; }
+QPushButton#accent { color: $link; border-color: $link; font-weight: bold; }
+QPushButton#accent:disabled { color: $link_off; border-color: $link_off_line; }
 QPushButton#icon { padding: 5px 9px; }
-QPushButton:checked { background: #dbe8fb; border-color: #1f5fbf; color: #0b3d91; }
-QFrame#simbar { background: #eef3fb; border: 1px solid #c5d3ea; border-radius: 4px; }
+QPushButton:checked { background: $on; border-color: $on_line; color: $on_text; }
+QFrame#simbar { background: $sim; border: 1px solid $sim_line; border-radius: 4px; }
 QPushButton#icon::menu-indicator { image: none; width: 0; }
-QPushButton#chip { border: none; border-radius: 10px; background: #eaedf2; color: #3b4658; padding: 2px 10px; }
-QPushButton#chip:hover { background: #dbe8fb; }
-QPushButton#quiet, QPushButton#danger { border: none; background: transparent; color: #667085; padding: 4px 8px; }
-QPushButton#danger { color: #c0182b; }
+QPushButton#chip { border: none; border-radius: 10px; background: $chip; color: $chip_text; padding: 2px 10px; }
+QPushButton#chip:hover { background: $sel; color: $sel_text; }
+QPushButton#quiet, QPushButton#danger { border: none; background: transparent; color: $muted; padding: 4px 8px; }
+QPushButton#danger { color: $danger; }
 QPushButton#quiet:hover, QPushButton#danger:hover { text-decoration: underline; background: transparent; }
-QLabel#muted { color: #667085; }
-QFrame#todo { background: #fff8e1; border-bottom: 1px solid #f0d58c; }
-QPushButton#link { border: none; background: transparent; color: #1f5fbf; padding: 2px 6px; }
-QPushButton#link:hover { color: #0b3d91; text-decoration: underline; }
-QHeaderView::section { background: #eef0f4; padding: 4px; border: none; border-right: 1px solid #d5d9e0; }
-/* 라이브러리 탭의 왼쪽 트리(#lrtree)와 가운데 칸(#lrcenter): 사진 라이브러리처럼 어두운 바탕. 줄과 칸은 PanelTree·CellDelegate 가 직접 그린다 */
-QTreeWidget#lrtree { background: #2f2f2f; border: none; border-right: 1px solid #111; show-decoration-selected: 0; }
+QLabel#muted { color: $muted; }
+QFrame#todo { background: $todo; border-bottom: 1px solid $todo_line; }
+QPushButton#link { border: none; background: transparent; color: $link; padding: 2px 6px; }
+QPushButton#link:hover { color: $link_hover; text-decoration: underline; }
+QHeaderView::section { background: $head; color: $text; padding: 4px; border: none; border-right: 1px solid $line; }
+QLabel#well { background: $well; border: 1px solid $line; color: $muted; }   /* 그림이 놓이는 칸 */
+/* 라이브러리 탭의 왼쪽 트리(#lrtree)와 가운데 칸(#lrcenter): 사진 라이브러리처럼 창보다 한 단계 가라앉은 바탕. 줄과 칸은 PanelTree·CellDelegate 가 직접 그린다 */
+QTreeWidget#lrtree { background: $tree; border: none; border-right: 1px solid $tree_edge; show-decoration-selected: 0; }
 QTreeWidget#lrtree::item:selected { background: transparent; }
-QWidget#lrcenter { background: #4a4a4a; }
-QFrame#lrbar { background: #333333; border-top: 1px solid #1c1c1c; border-bottom: 1px solid #1c1c1c; }
-#lrcenter QLabel { color: #d0d0d0; }
-#lrcenter QLabel#muted { color: #b4b4b4; }
-#lrcenter QListWidget { background: #4a4a4a; border: none; }
-#lrcenter QLineEdit { background: #1f1f1f; color: #ececec; border: 1px solid #5a5a5a; }
-#lrcenter QPushButton { background: #3d3d3d; color: #dddddd; border: 1px solid #666666; }
-#lrcenter QPushButton:hover { background: #4d4d4d; }
-#lrcenter QPushButton:checked { background: #c9a227; color: #1c1c1c; border-color: #c9a227; }
-#lrcenter QPushButton:disabled { color: #8a8a8a; }
-#lrcenter QPushButton#primary { background: #1f5fbf; color: white; border-color: #1f5fbf; }
-#lrcenter QPushButton#primary:disabled { background: #46597a; border-color: #46597a; color: #b9c3d6; }
-#lrcenter QPushButton#link { border: none; background: transparent; color: #9cc2ff; }
-#lrcenter QPushButton#quiet { border: none; background: transparent; color: #c4c4c4; }
-#lrcenter QComboBox { background: #3d3d3d; color: #dddddd; border: 1px solid #666666; border-radius: 4px; padding: 3px 8px; }
-#lrcenter QComboBox QAbstractItemView { background: #2f2f2f; color: #dddddd; selection-background-color: #5a5a5a; selection-color: white; }
-#lrcenter QFrame#simbar { background: #38465a; border: 1px solid #5b6f8c; }
-QTreeWidget#lrtree QScrollBar:vertical, #lrcenter QScrollBar:vertical { background: #2a2a2a; width: 12px; margin: 0; }
-QTreeWidget#lrtree QScrollBar::handle:vertical, #lrcenter QScrollBar::handle:vertical { background: #6a6a6a; min-height: 28px; border-radius: 5px; margin: 1px; }
-QTreeWidget#lrtree QScrollBar:horizontal, #lrcenter QScrollBar:horizontal { background: #2a2a2a; height: 12px; margin: 0; }
-QTreeWidget#lrtree QScrollBar::handle:horizontal, #lrcenter QScrollBar::handle:horizontal { background: #6a6a6a; min-width: 28px; border-radius: 5px; margin: 1px; }
-QTreeWidget#lrtree QScrollBar::add-line, QTreeWidget#lrtree QScrollBar::sub-line, #lrcenter QScrollBar::add-line, #lrcenter QScrollBar::sub-line { width: 0; height: 0; }
-QTreeWidget#lrtree QScrollBar::add-page, QTreeWidget#lrtree QScrollBar::sub-page, #lrcenter QScrollBar::add-page, #lrcenter QScrollBar::sub-page { background: none; }
+QWidget#lrcenter { background: $center; }
+QFrame#lrbar { background: $bar; border-top: 1px solid $bar_line; border-bottom: 1px solid $bar_line; }
+#lrcenter QLabel { color: $center_text; }
+#lrcenter QLabel#muted { color: $center_muted; }
+#lrcenter QListWidget { background: $center; border: none; }
+#lrcenter QComboBox { background: $btn; color: $text; border: 1px solid $line2; border-radius: 4px; padding: 3px 8px; }
+#lrcenter QComboBox QAbstractItemView { background: $base; color: $text; selection-background-color: $sel; selection-color: $sel_text; }
+/* 스크롤 막대: 어느 화면에서나 같은 모양 (기본 모양은 일부 목록에서 화면 색을 따르지 않는다) */
+QScrollBar:vertical { background: $scroll; width: 12px; margin: 0; }
+QScrollBar::handle:vertical { background: $scroll_handle; min-height: 28px; border-radius: 5px; margin: 1px; }
+QScrollBar:horizontal { background: $scroll; height: 12px; margin: 0; }
+QScrollBar::handle:horizontal { background: $scroll_handle; min-width: 28px; border-radius: 5px; margin: 1px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QStatusBar { background: $top; color: $muted; border-top: 1px solid $line; }
+QStatusBar QLabel { color: $muted; }
 """
+
+
+def style_sheet():
+    """지금 색(C)으로 채운 스타일시트."""
+    return string.Template(STYLE_TEMPLATE).substitute(C)
+
+
+def theme_palette():
+    """스타일시트가 닿지 않는 곳(대화 창, 메뉴, 입력 칸의 안내 글, 풍선 도움말)이 쓰는 기본 색."""
+    pal = QPalette()
+    for role, key in ((QPalette.Window, "win"), (QPalette.WindowText, "text"), (QPalette.Base, "base"), (QPalette.AlternateBase, "head"),
+                      (QPalette.Text, "text"), (QPalette.Button, "btn"), (QPalette.ButtonText, "text"), (QPalette.ToolTipBase, "top"),
+                      (QPalette.ToolTipText, "text"), (QPalette.Highlight, "accent"), (QPalette.PlaceholderText, "faint"), (QPalette.Link, "link")):
+        pal.setColor(role, QColor(C[key]))
+    pal.setColor(QPalette.HighlightedText, QColor("white"))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor(C["faint"]))
+    return pal
+
+
+def set_theme(app, mode="auto"):
+    """화면 색을 정한다. mode: "light" / "dark" / "auto"(Windows 의 앱 모드를 따른다). 반환: 어두운 화면인가.
+
+    색 표(C, STATE_COLOR, STATE_BG)를 바꾸고 기본 색과 스타일시트를 다시 건다. 이미 만든 줄·칸에 넣어 둔 색은
+    바뀌지 않으므로, 창이 떠 있을 때는 부른 쪽이 목록을 다시 채운다 (Main.retheme).
+    """
+    global DARK
+    try:   # Qt 6.8 부터: 제목 표시줄과 기본 위젯도 같은 모드로 그린다
+        scheme = {"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}.get(mode, Qt.ColorScheme.Unknown)
+        app.styleHints().setColorScheme(scheme)
+        DARK = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+    except AttributeError:
+        app.setStyle("Fusion")
+        DARK = mode == "dark"
+    C.update({k: v[DARK] for k, v in THEMES.items()})
+    STATE_COLOR.update({k: v[DARK][0] for k, v in STATE_THEMES.items()})
+    STATE_BG.update({k: v[DARK][1] for k, v in STATE_THEMES.items() if v[DARK][1]})
+    app.setPalette(theme_palette())
+    app.setStyleSheet(style_sheet())
+    return DARK
+
+
+STYLE = style_sheet()   # 밝은 화면의 스타일시트 (시험이 쓴다. 프로그램은 set_theme 으로 건다)
 
 
 class Task(QThread):
@@ -173,8 +267,7 @@ class Task(QThread):
 
 
 class PanelTree(QTreeWidget):
-    """라이브러리 탭의 왼쪽 트리. 어두운 바탕에, 하위 줄을 가진 맨 윗줄(역할·분류·폴더 …)은 접히는 패널의 머리글처럼 띠로 그린다."""
-    HEAD, HEAD_TOP, HEAD_BOTTOM, PICKED, ARROW = "#3a3a3a", "#4a4a4a", "#1c1c1c", "#5a5a5a", "#b8b8b8"
+    """라이브러리 탭의 왼쪽 트리. 하위 줄을 가진 맨 윗줄(역할·분류·폴더 …)은 접히는 패널의 머리글처럼 띠로 그린다."""
 
     def is_head(self, index):
         return not index.parent().isValid() and self.model().hasChildren(index)
@@ -182,11 +275,11 @@ class PanelTree(QTreeWidget):
     def drawRow(self, painter, option, index):
         row = QRect(0, option.rect.top(), self.viewport().width(), option.rect.height())   # 화살표 자리까지 줄 전체
         if self.is_head(index):
-            painter.fillRect(row, QColor(self.HEAD))
-            painter.fillRect(QRect(row.left(), row.top(), row.width(), 1), QColor(self.HEAD_TOP))
-            painter.fillRect(QRect(row.left(), row.bottom(), row.width(), 1), QColor(self.HEAD_BOTTOM))
+            painter.fillRect(row, QColor(C["tree_head"]))
+            painter.fillRect(QRect(row.left(), row.top(), row.width(), 1), QColor(C["tree_head_top"]))
+            painter.fillRect(QRect(row.left(), row.bottom(), row.width(), 1), QColor(C["tree_head_bottom"]))
         elif self.selectionModel().isSelected(index):
-            painter.fillRect(row, QColor(self.PICKED))
+            painter.fillRect(row, QColor(C["tree_pick"]))
         super().drawRow(painter, option, index)
 
     def drawBranches(self, painter, rect, index):
@@ -198,7 +291,7 @@ class PanelTree(QTreeWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(self.ARROW))
+        painter.setBrush(QColor(C["tree_arrow"]))
         painter.drawPolygon(QPolygonF(tri))
         painter.restore()
 
@@ -230,18 +323,17 @@ class PanelRow(QStyledItemDelegate):
         dim = index.data(Qt.ForegroundRole) is not None   # 프로그램이 흐리게 칠한 줄 (아직 못 읽은 파일 등)
         r = option.rect.adjusted(2, 0, -8, 0)
         if tail:
-            painter.setPen(QColor("#e4e4e4" if picked else "#8f8f8f"))
+            painter.setPen(QColor(C["tree_pick_count" if picked else "tree_count"]))
             painter.drawText(r, Qt.AlignRight | Qt.AlignVCenter, tail)
             r.setRight(r.right() - painter.fontMetrics().horizontalAdvance(tail) - 8)
-        painter.setPen(QColor("#ffffff" if picked else "#e0e0e0" if head else "#8f8f8f" if dim else "#c4c4c4"))
+        painter.setPen(QColor(C["tree_pick_text" if picked else "tree_head_text" if head else "tree_dim" if dim else "tree_text"]))
         painter.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, painter.fontMetrics().elidedText(name, Qt.ElideRight, r.width()))
         painter.restore()
 
 
 class CellDelegate(QStyledItemDelegate):
-    """라이브러리 탭 목록의 한 칸: 회색 칸, 왼쪽 위에 옅은 순번, 가운데 그림, 아래에 글. 고른 칸은 밝은 회색.
+    """라이브러리 탭 목록의 한 칸: 칸, 왼쪽 위에 옅은 순번, 가운데 그림, 아래에 글. 고른 칸은 눈에 띄는 색.
     상태가 있는 칸(구버전·덱에서 고침·충돌, 라이브러리에 없는 장)은 그림의 띠에 더해 칸 아래에 그 색의 줄을 긋는다."""
-    CELL, PICKED, EDGE, INK = "#6e6e6e", "#a9a9a9", "#2a2a2a", "#141414"
 
     def __init__(self, view):
         super().__init__(view)
@@ -256,8 +348,8 @@ class CellDelegate(QStyledItemDelegate):
         picked = bool(option.state & QStyle.State_Selected)
         r = option.rect.adjusted(0, 0, -1, -1)
         painter.save()
-        painter.fillRect(option.rect, QColor(self.PICKED if picked else self.CELL))
-        painter.setPen(QColor(self.EDGE))
+        painter.fillRect(option.rect, QColor(C["cell_pick" if picked else "cell"]))
+        painter.setPen(QColor(C["cell_edge"]))
         painter.drawRect(r)
         mark = index.data(Qt.ForegroundRole)   # 상태 색 (프로그램이 글자색으로 넣어 둔 것)
         if mark is not None:
@@ -268,7 +360,7 @@ class CellDelegate(QStyledItemDelegate):
         number.setPixelSize(20 if grid else 15)
         number.setBold(True)
         painter.setFont(number)
-        painter.setPen(QColor("#c6c6c6" if picked else "#8a8a8a"))
+        painter.setPen(QColor(C["cell_pick_num" if picked else "cell_num"]))
         if grid:
             painter.drawText(r.adjusted(6, 0, 0, 0), Qt.AlignLeft | Qt.AlignTop, str(index.row() + 1))
             box = QRect(r.left() + (r.width() - size.width()) // 2, r.top() + 24, size.width(), size.height())
@@ -284,14 +376,58 @@ class CellDelegate(QStyledItemDelegate):
             w, h = round(pm.width() / pm.devicePixelRatio()), round(pm.height() / pm.devicePixelRatio())
             at = QRect(box.left() + (box.width() - w) // 2, box.top() + (box.height() - h) // 2, w, h)
             painter.drawPixmap(at.topLeft(), pm)
-            painter.setPen(QColor("#1c1c1c"))
+            painter.setPen(QColor(C["thumb_edge"]))
             painter.drawRect(at.adjusted(-1, -1, 0, 0))
         else:
-            painter.fillRect(box, QColor("#5c5c5c"))
+            at = None
+            painter.fillRect(box, QColor(C["cell_empty"]))
+        if index.data(BADGE):   # 번호 옆 빈 자리에 상태와 개수를 적는다 (목록 보기에서는 줄의 오른쪽 위)
+            if grid:
+                start = r.left() + 6 + painter.fontMetrics().horizontalAdvance(str(index.row() + 1)) + 8
+                strip = QRect(start, r.top() + 3, box.right() - start, 18)
+            else:
+                strip = QRect(text.left(), r.top() + 3, text.width() - 2, 18)
+            self.paint_badges(painter, strip, at, not grid, picked, *index.data(BADGE))
         painter.setFont(option.font)
-        painter.setPen(QColor(self.INK))
+        painter.setPen(QColor(C["cell_ink"]))
         painter.setClipRect(text)
         painter.drawText(text, flags, index.data() or "")
+        painter.restore()
+
+    @staticmethod
+    def paint_badges(painter, strip, at, to_right, picked, left, color, right, frame):
+        """칸 머리의 빈 자리(strip)에 적는다: 상태(그 색의 작은 띠)와 개수(글씨만). 최신이 아니면 그림(at)에 그 색 테두리도 두른다.
+        to_right: 상태 띠도 오른쪽 끝에 붙인다 (목록 보기)."""
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        if frame and color and at is not None:
+            edge = max(2, at.width() // 70)
+            painter.setPen(QPen(QColor(color), edge))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(QRectF(at).adjusted(edge / 2, edge / 2, -edge / 2, -edge / 2))
+        font = QFont(painter.font())
+        font.setPixelSize(12)
+        font.setBold(True)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        count_w = fm.horizontalAdvance(right) if right else 0
+        if right:
+            painter.setPen(QColor(C["cell_ink"]))
+            painter.drawText(strip, Qt.AlignRight | Qt.AlignVCenter, right)
+        if left and color:
+            room = strip.width() - count_w - (8 if right else 0)
+            if fm.horizontalAdvance(left) > room - 10 and left.startswith("구버전 R"):
+                left = left[4:]   # 자리가 좁으면 'R01 3개' 만 적는다 (구버전임은 색으로 안다)
+            label = fm.elidedText(left, Qt.ElideRight, max(0, room - 10))
+            width = fm.horizontalAdvance(label) + 10
+            if label and room >= 24:
+                x = strip.right() + 1 - count_w - (8 if right else 0) - width if to_right else strip.left()
+                chip = QRectF(x, strip.top(), width, strip.height())
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(color))
+                painter.drawRoundedRect(chip, 4, 4)
+                painter.setPen(QColor("white"))
+                painter.drawText(chip, Qt.AlignCenter, label)
         painter.restore()
 
 
@@ -323,7 +459,7 @@ class Thumb(ClickLabel):
         super().__init__()
         self.max_height, self.path, self.note = max_height, None, ""
         self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet("background: white; border: 1px solid #d5d9e0; color: #667085;")
+        self.setObjectName("well")   # 색은 스타일시트의 QLabel#well
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)   # 그림의 크기가 칸을 넓히지 않게
         self.setMinimumWidth(120)
         self.setFixedHeight(120)
@@ -395,6 +531,9 @@ class Main(QMainWindow):
         self.db = sdb.connect(self.cfg)
         self.settings_path = self.lib / "_index" / "app_settings.json"
         self.settings = json.loads(self.settings_path.read_text(encoding="utf-8")) if self.settings_path.exists() else {}
+        self.theme = self.settings.get("theme") if self.settings.get("theme") in ("light", "dark") else "auto"   # 화면 색: ⋯ 메뉴에서 고른다
+        if THEME_FIXED is None:
+            set_theme(QApplication.instance(), self.theme)
         self.tasks = []
         self.slides, self.texts, self.icons = {}, {}, {}
         self.deck_names, self.deck_stats, self.icon_stamp = {}, [], {}
@@ -461,6 +600,15 @@ class Main(QMainWindow):
         more.aboutToShow.connect(lambda: (self.act_check.setText(
             "덱이 바뀌었는지 다시 확인" + (" — 확인하는 중…" if self.checking else f"  (마지막 확인 {self.checked_at})" if self.checked_at else "")),
             self.act_check.setEnabled(not self.checking)))
+        more.addSeparator()
+        look = more.addMenu("화면 색")
+        self.theme_acts = {}
+        for key, label in (("auto", "Windows 설정을 따름"), ("light", "밝게"), ("dark", "어둡게")):
+            act = look.addAction(label, lambda key=key: self.apply_theme(key))
+            act.setCheckable(True)
+            act.setChecked(key == self.theme)
+            self.theme_acts[key] = act
+        QApplication.instance().styleHints().colorSchemeChanged.connect(self.scheme_changed)
         self.b_more.setMenu(more)
         self.b_settings = QPushButton("⚙")
         self.b_settings.setObjectName("icon")
@@ -553,8 +701,14 @@ class Main(QMainWindow):
             thumb = self.lib / "thumbs" / f"{sid}.png"
             stamp = thumb.stat().st_mtime if thumb.exists() else None
             if sid not in self.icons or self.icon_stamp.get(sid) != stamp:
-                self.icons[sid] = QIcon(QPixmap(str(thumb))) if stamp else QIcon()
+                self.icons[sid] = QIcon(list_pixmap(QPixmap(str(thumb)))) if stamp else QIcon()
                 self.icon_stamp[sid] = stamp
+        # 칸의 오른쪽 위 띠에 쓰는 수: (ID, Rev) 를 쓰는 곳의 수, ID 마다 Rev 의 수
+        self.rev_uses = {(sid, rev): n for sid, rev, n in self.db.execute("SELECT slide_id, rev, COUNT(*) FROM usages GROUP BY slide_id, rev")}
+        self.rev_count = dict(self.db.execute("SELECT slide_id, COUNT(*) FROM revisions GROUP BY slide_id"))
+        self.stale_revs = collections.defaultdict(list)   # ID → [(쓰이고 있는 옛 Rev, 그 Rev 를 쓰는 곳의 수)]
+        for sid, rev, n in self.db.execute("SELECT slide_id, rev, COUNT(*) FROM usages WHERE state = '구버전' GROUP BY slide_id, rev ORDER BY slide_id, rev"):
+            self.stale_revs[sid].append((rev, n))
         # 파일 이름 검색용: 슬라이드가 들어 있는 덱의 경로, 그리고 덱마다 몇 장이 라이브러리에 있는지
         self.deck_names = {}
         for sid, path in self.db.execute("SELECT DISTINCT slide_id, short(deck_path) FROM usages"):
@@ -730,9 +884,13 @@ class Main(QMainWindow):
         return (not q or q in sid.lower() or q in (s["title"] or "").lower() or q in self.texts.get(sid, "") or q in self.deck_names.get(sid, "")
                 or q in (s["keywords"] or "").lower() or q in (s["memo"] or "").lower())
 
-    def card(self, sid, compact=False, deck=None, occ=None):
+    def card(self, sid, compact=False, deck=None, occ=None, held=None):
         """목록의 한 칸. deck 을 주면 그 덱에서의 슬라이드 번호와 상태를 함께 보여 준다 (파일별 보기).
-        occ: 덱 보기에서 이 칸이 가리키는 장 (번호, 상태, Rev). 같은 ID 가 덱에 여러 장이면 장마다 칸을 따로 만든다."""
+        occ: 덱 보기에서 이 칸이 가리키는 장 (번호, 상태, Rev). 같은 ID 가 덱에 여러 장이면 장마다 칸을 따로 만든다.
+        held: 폴더 보기에서 그 폴더의 덱들에 든 모습 (상태, Rev).
+
+        칸 머리(번호 옆)에 적는 것 — 폴더·파일 보기: 번호 옆에 그곳에 든 것의 상태(최신·구버전·충돌 …), 오른쪽 끝에 그 Rev 를 쓰는 곳의 수 'N개'.
+        그 밖의 보기(전체·분류·역할 …): 오른쪽 끝에 이 슬라이드의 Rev 수 'N개버전'(둘 이상일 때만), 옛 Rev 가 쓰이는 중이면 번호 옆에 그 Rev 와 쓰는 곳의 수 '구버전 R01 3개' (여럿이면 가장 많이 쓰이는 것 하나와 '외 N')."""
         s = self.slides[sid]
         state = None
         if deck and occ is None:
@@ -753,47 +911,58 @@ class Main(QMainWindow):
             label = f"{star}{sid}  r{s['rev']}{shape}\n{s['title']}"
         else:
             label = f"{star}{sid}   Rev {s['rev']}   사용 덱 {s['decks']}{shape}\n{s['title']}"
-        # 최신이 아니면 썸네일에 상태 띠를 그리고 칸 바탕을 옅게 칠한다 (글씨색만으로는 눈에 덜 띈다)
-        mark = None   # (상태, 띠 글)
-        if deck and state != "최신":
-            mark = (state, f"구버전 r{rev}→r{s['rev']}" if state == "구버전" else "복제 후 수정?" if copied else sdb.state_label(state))
-        elif not deck and s["stale"] and not compact:   # 이 슬라이드의 옛 Rev 가 어느 덱에선가 쓰이는 중
-            mark = ("구버전", f"구버전 {s['stale']}곳")
-        color = STATE_COLOR.get(mark[0], STATE_COLOR["구버전"]) if mark else None
-        if deck and state != "최신":   # 덱 보기: 라이브러리 최신이 아니라 이 덱에 든 모습을 보인다 (구버전은 그 Rev, 고친 것은 덱의 실제 모습)
-            icon = self.icon_for(self.occ_thumb(sid, deck, occ)[0], mark[1], color)
+        # 칸 머리에 적는 상태와 개수. 최신이 아니면 그림에 테두리도 두르고 칸 아래에 그 색의 줄을 긋는다 (글씨만으로는 눈에 덜 띈다)
+        mark, count, off = None, "", False   # (상태, 왼쪽 띠 글), 오른쪽 띠 글, 최신이 아닌가
+        if compact:
+            pass
+        elif deck or held:
+            here, at_rev = (state, rev) if deck else held
+            mark = (here, "복제 후 수정?" if copied else f"구버전 R{at_rev:02d}" if here == "구버전" else sdb.state_label(here))
+            uses = self.rev_uses.get((sid, at_rev), 0)
+            count, off = f"{uses}개", here != "최신"
         else:
-            icon = self.badge_icon(sid, mark[1], color) if mark else self.icons[sid]
+            if s["stale"]:   # 이 슬라이드의 옛 Rev 가 어느 덱에선가 쓰이는 중: 어느 Rev 가 몇 곳에서 쓰이는지 적는다
+                old = self.stale_revs.get(sid) or [(None, s["stale"])]
+                r, n = max(old, key=lambda x: x[1])   # 칸 머리가 좁아 가장 많이 쓰이는 옛 Rev 하나만 적는다. 나머지는 '외 N' (풍선 도움말과 오른쪽 사용처 표에 모두 나온다)
+                mark, off = ("구버전", "구버전 " + (f"{n}곳" if r is None else f"R{r:02d} {n}개") + (f" 외 {len(old) - 1}" if len(old) > 1 else "")), True
+            if self.rev_count.get(sid, 1) > 1:   # Rev 가 하나뿐이면 적지 않는다 (거의 모든 칸에 '1개버전' 이 붙어 번잡했다)
+                count = f"{self.rev_count[sid]}개버전"
+        color = STATE_SOLID.get(mark[0], STATE_SOLID["구버전"]) if mark else None
+        if deck and state != "최신":   # 덱 보기: 라이브러리 최신이 아니라 이 덱에 든 모습을 보인다 (구버전은 그 Rev, 고친 것은 덱의 실제 모습)
+            icon = self.icon_for(self.occ_thumb(sid, deck, occ)[0], "", None)
+        else:
+            icon = self.icons[sid]
         item = QListWidgetItem(icon, label)
         item.setData(SID, sid)
+        if mark or count:
+            item.setData(BADGE, (mark[1] if mark else "", color, count, off))
         if deck:
             item.setData(SID + 2, occ)   # 이 칸이 가리키는 장 (번호, 상태, Rev): 오른쪽 클릭 처리에 쓴다
-            item.setData(SID + 4, (mark[1], color) if mark else None)   # 그림이 나중에 만들어지면 띠를 다시 그리는 데 쓴다
+            item.setData(SID + 4, state != "최신")   # 이 덱에 든 모습의 그림을 쓰는 칸인가 (그림이 나중에 만들어지면 다시 넣는다)
         twin = ", ".join(f"#{i}" for i, other, st, _ in self.deck_info[deck]["occ"] if other == sid and i != occ[0]) if deck else ""
         item.setToolTip(f"{sid} · {s['title']}\n라이브러리 용량 {human_size(self.disk.get(sid, 0))}"
                         + (f"\n키워드: {s['keywords']}" if s["keywords"] else "") + (f"\n메모: {s['memo']}" if s["memo"] else "")
                         + (f"\n역할: {sim.ROLE_LABEL[self.role_of(sid)[0]]}" + ("" if self.role_of(sid)[1] else " (제안)") if self.role_of(sid)[0] else "")
                         + (f"\n형태: {self.shapes[sid]}" if sid in self.shapes else "")
                         + (f"\n이 덱의 {twin} 도 같은 ID 입니다" if twin else "")
-                        + ("" if not mark else f"\n{mark[1]}: " + (
+                        + (f"\n이 Rev(r{at_rev})를 쓰는 곳: 모든 덱에서 {uses}개" if deck or held else
+                           "" if compact else f"\nRev {self.rev_count.get(sid, 1)}개" + (
+                               " · 쓰이고 있는 옛 Rev: " + ", ".join(f"R{r:02d} {n}개" for r, n in self.stale_revs[sid]) if self.stale_revs.get(sid) else ""))
+                        + ("" if not off else f"\n{mark[1]}: " + (
                             f"같은 덱 {twin} 에 이 ID 의 원래 내용이 그대로 있는데, 이 장은 내용이 다릅니다. PowerPoint 에서 복제하면 "
                             "태그(ID)도 함께 복제되므로, 복제해서 다른 내용으로 고친 장이면 오른쪽 클릭 → [새 ID 로 만들기], "
                             "같은 장표를 고친 것이면 [새 Rev 로 올리기]" if copied else
                             "옛 판을 이 덱에서 고친 것이라 자동으로 정하지 않았습니다. 오른쪽 클릭 → 새 Rev 로 올리기 / 새 ID 로 만들기" if state == "충돌" else
                             "이 덱에서 고친 것. 다음 스캔 때 새 Rev 가 됩니다" if state == "로컬수정" else
                             "이 덱에 든 것이 라이브러리 최신이 아닙니다 (오른쪽 사용처 표에서 교체)" if deck else
+                            "덱에서 고친 것 중 자동으로 정하지 못한 것이 이 폴더에 있습니다. 그 덱을 골라 오른쪽 클릭으로 정합니다" if held and held[0] == "충돌" else
+                            "이 폴더의 덱에서 고친 것. 다음 스캔 때 새 Rev 가 됩니다" if held and held[0] == "로컬수정" else
+                            "이 폴더의 덱에 든 것이 라이브러리 최신이 아닙니다 (오른쪽 사용처 표에서 교체)" if held else
                             "이 슬라이드의 옛 Rev 가 든 덱이 있습니다 (오른쪽 사용처 표에서 교체)")))
-        if mark:
+        if off:
             item.setForeground(QColor(STATE_COLOR.get(mark[0], STATE_COLOR["구버전"])))
             item.setBackground(QColor(STATE_BG.get(mark[0], STATE_BG["구버전"])))
         return item
-
-    def badge_icon(self, sid, text, color):
-        """썸네일 왼쪽 위에 상태 띠(예: '구버전 r2→r4')를 그리고 같은 색 테두리를 두른 아이콘. 같은 것은 다시 그리지 않는다.
-
-        썸네일 원본(640×360)에 그리므로, 목록의 칸 크기를 바꿔도 띠가 같은 비율로 보인다.
-        """
-        return self.icon_for(self.lib / "thumbs" / f"{sid}.png", text, color)
 
     def thumb_state(self, path):
         """아직 없는 그림의 사정: '대기'(만드는 중) / '실패' / '없음'"""
@@ -809,6 +978,7 @@ class Main(QMainWindow):
             pm = QPixmap(str(path)) if stamp else QPixmap()
             if pm.isNull():
                 pm = placeholder({"실패": "그림을 만들지 못했습니다", "대기": "그림을 만드는 중…"}.get(key[4], "그림 없음"))
+            pm = list_pixmap(pm)   # 띠는 줄인 그림에 그린다 (띠의 크기는 그림에 비례하므로 보이는 모양은 같다)
             self.badges[key] = QIcon(paint_badge(pm, text, color) if text else pm)
         return self.badges[key]
 
@@ -878,7 +1048,7 @@ class Main(QMainWindow):
             if p:
                 item.setIcon(self.page_icon(p))
             elif occ and mark:
-                item.setIcon(self.icon_for(self.occ_thumb(item.data(SID), deck, occ)[0], *mark))
+                item.setIcon(self.icon_for(self.occ_thumb(item.data(SID), deck, occ)[0], "", None))
         self.show_current()
 
     def show_current(self):
@@ -957,8 +1127,8 @@ class Main(QMainWindow):
         return f"{why} {p['reason']}는 등록하지 않습니다. 기준은 [설정] → [분류·등록 규칙]에서 바꿉니다."
 
     def page_icon(self, p):
-        """라이브러리에 없는 장의 그림에 까닭 띠를 그린 아이콘. 그림이 아직 없으면 회색 바탕에 안내 글."""
-        return self.icon_for(self.page_thumb(p), p["reason"], PAGE_COLOR[p["kind"]])
+        """라이브러리에 없는 장의 그림. 그림이 아직 없으면 회색 바탕에 안내 글. (까닭은 칸 머리에 적는다: page_card)"""
+        return self.icon_for(self.page_thumb(p), "", None)
 
     def page_job(self, p):
         return (Path(p["deck"]), p["index"], self.page_thumb(p), True)
@@ -972,8 +1142,9 @@ class Main(QMainWindow):
         item.setData(SID, None)
         item.setData(SID + 2, (p["index"], "빠짐", None))
         item.setData(PAGE, p)
-        item.setForeground(QColor("#6b7280"))
-        item.setBackground(QColor("#f3f4f6"))
+        item.setData(BADGE, (p["reason"], PAGE_COLOR[p["kind"]], "", False))
+        item.setForeground(QColor(C["muted"]))
+        item.setBackground(QColor(C["page_bg"]))
         item.setToolTip(f"#{p['index']} · {p['title'] or '(제목없음)'}\n라이브러리에 없음 · {p['reason']}{hidden}\n{self.page_why(p)}"
                         "\n\n더블클릭·스페이스 = 크게 보기 · 오른쪽 클릭 = 할 수 있는 일")
         return item
@@ -1027,9 +1198,6 @@ class Main(QMainWindow):
                                   "표기가 다른 말(엑셀 ↔ Excel)이나 오타가 있어도 찾습니다. 글자가 그대로 맞는 것이 먼저 나옵니다.")
         self.b_meaning.toggled.connect(self.meaning_toggled)
         self.search.installEventFilter(self)   # ↓ = 목록으로, Esc = 지우기
-        pal = self.search.palette()
-        pal.setColor(QPalette.PlaceholderText, QColor("#8f8f8f"))   # 어두운 검색 칸에서 안내 글이 보이게
-        self.search.setPalette(pal)
         self.sort = QComboBox()
         self.sort.addItems(["기본 순서", "최근 개정순", "많이 쓰인 순", "최근에 쓴 순", "제목순", "용량 큰 순"])
         self.sort.setToolTip("목록을 놓는 순서.\n기본 순서 = 분류·ID 순 (파일 보기에서는 덱의 순서)\n최근 개정순 = 최신 Rev 의 내용이 처음 나온 날이 늦은 것부터\n"
@@ -1543,7 +1711,7 @@ class Main(QMainWindow):
                 item = QTreeWidgetItem([f"{f.stem}  {self.deck_info[path]['used']}"])   # 목록의 칸 수와 같게 (같은 ID 가 두 장이면 둘로 센다)
             else:
                 item = QTreeWidgetItem([f"☁ {f.stem}" + ("  (받는 중)" if path in self.cloud_wait else "")])
-                item.setForeground(0, QColor("#8a94a6"))
+                item.setForeground(0, QColor(C["faint"]))
                 item.setToolTip(0, f"{path}\nOneDrive 에만 있어 아직 못 읽은 PPT ({human_size(self.cloud[path])})\n"
                                    "더블클릭·오른쪽 클릭 = 이 PC 로 받아서 읽기")
             item.setData(0, SID, (kind, path))
@@ -1649,10 +1817,17 @@ class Main(QMainWindow):
             extra = [(None, p) for p in pages]
             # 덱의 순서일 때는 제자리에 끼우고, 다른 순서일 때는 맨 뒤에 덱의 순서대로 둔다
             entries = sorted(entries + extra, key=lambda e: (e[1]["index"] if e[0] is None else e[1][0])) if mode == 0 else entries + extra
+        held = {}
+        if kind == "folder":   # 이 폴더의 덱들에 든 모습: 여러 덱에 다르게 들었으면 손봐야 할 쪽을 보인다 (충돌 > 덱에서 고침 > 구버전 > 최신)
+            rank = {"충돌": 3, "로컬수정": 2, "구버전": 1}
+            for d in self.folder_decks.get(view[1], []):
+                for _, sid, st, rev in self.deck_info.get(d, {}).get("occ", []):
+                    if sid not in held or rank.get(st, 0) > rank.get(held[sid][0], 0):
+                        held[sid] = (st, rev)
         self.grid.blockSignals(True)
         self.grid.clear()
         for sid, occ in entries:
-            self.grid.addItem(self.page_card(occ) if sid is None else self.card(sid, deck=deck, occ=occ))
+            self.grid.addItem(self.page_card(occ) if sid is None else self.card(sid, deck=deck, occ=occ, held=held.get(sid)))
         if kind == "role" and view[1]:   # 역할 보기: 아직 제안일 뿐인 칸에는 표시를 붙인다
             for i in range(self.grid.count()):
                 item = self.grid.item(i)
@@ -1678,7 +1853,7 @@ class Main(QMainWindow):
                     if job and not thumb.exists():
                         jobs.append(job)
             self.render_missing(deck, jobs)
-        note = f"{self.grid.count()}개 · 더블클릭하면 덱 빌더에 추가됩니다 · 스페이스 = 크게 보기 · 주황색 = 구버전이 어딘가에서 쓰이는 중"
+        note = f"{self.grid.count()}개 · 더블클릭하면 덱 빌더에 추가됩니다 · 스페이스 = 크게 보기 · 주황색 = 구버전이 어딘가에서 쓰이는 중 · 칸 오른쪽 위 = Rev 의 수"
         if kind == "deck" and deck in self.deck_info:
             info = self.deck_info[deck]
             old = sum(1 for _, _, st, _ in info["occ"] if st != "최신")
@@ -1714,7 +1889,7 @@ class Main(QMainWindow):
             note = (f"{self.grid.count()}개 · 제목이 같은 것끼리 나란히 놓았습니다 (날짜순) · "
                     "같은 장표의 옛 버전·새 버전이면 Ctrl 로 함께 골라 오른쪽의 [합치기…]를 누르세요")
         elif kind == "folder":
-            note = f"{self.grid.count()}개 · 이 폴더(하위 폴더 포함)의 덱 {len(self.folder_decks.get(view[1], []))}개에 쓰인 슬라이드 · 주황색 = 구버전이 어딘가에서 쓰이는 중"
+            note = f"{self.grid.count()}개 · 이 폴더(하위 폴더 포함)의 덱 {len(self.folder_decks.get(view[1], []))}개에 쓰인 슬라이드 · 번호 옆 = 이 폴더에 든 것의 상태 · 오른쪽 = 그 Rev 를 쓰는 곳의 수"
             cloud = self.folder_cloud.get(view[1], [])
             if cloud:
                 note += (f"\n☁ OneDrive 에만 있어 아직 못 읽은 PPT {len(cloud)}개 ({human_size(sum(self.cloud.get(p, 0) for p in cloud))}) · "
@@ -2043,13 +2218,13 @@ class Main(QMainWindow):
                 cell.setToolTip(src + ("\n이 Rev 를 등록할 때의 덱 이름입니다. 지금은 이 파일이 없습니다 (이름이 바뀌었거나 옮겨짐·지워짐). "
                                        "프로그램은 파일 이름을 바꾸지 않습니다" if gone else "\n이 Rev 를 등록할 때의 덱"))
                 if gone:
-                    cell.setForeground(QColor("#8a94a6"))
+                    cell.setForeground(QColor(C["faint"]))
                     cell.setText(cell.text() + "  (지금은 없는 파일)")
         for i, r in enumerate(revs):   # 이 덱에 든 Rev 의 줄은 바탕색으로 강조한다 (교체할지 한눈에 견주도록)
             if here is not None and r[0] == f"r{here}":
                 tip = "이 덱에 든 Rev" if occ[1] in ("최신", "구버전") else f"이 덱에서는 이 Rev 를 고쳐 쓰고 있음 ({sdb.state_label(occ[1])})"
                 for c in range(self.d_revs.columnCount()):
-                    self.d_revs.item(i, c).setBackground(QColor(REV_HERE))
+                    self.d_revs.item(i, c).setBackground(QColor(C["rev_here"]))
                     self.d_revs.item(i, c).setToolTip(tip)
                 self.d_revs.item(i, 0).setText(f"r{here} ◀")
         rows = self.db.execute("""SELECT short(u.deck_path), u.slide_index, 'r' || u.rev, u.state,
@@ -2067,7 +2242,7 @@ class Main(QMainWindow):
             self.d_usage.item(i, 0).setToolTip(r[5])
             if target(r):   # 교체 대상: 줄 전체를 구버전의 옅은 주황으로
                 for c in range(self.d_usage.columnCount()):
-                    self.d_usage.item(i, c).setBackground(QColor(TARGET_BG))
+                    self.d_usage.item(i, c).setBackground(QColor(C["target"]))
                 self.d_usage.item(i, 0).setToolTip(r[5] + "\n교체 대상: 교체 대상 폴더의 덱에 구버전이 들어 있습니다")
             if self.is_pp_open(r[5]):   # 열린 덱의 줄: 바탕색 없이 굵은 글씨와 '열림' 표지
                 for c in range(self.d_usage.columnCount()):
@@ -3683,6 +3858,25 @@ class Main(QMainWindow):
             self.show()
         self.fill_grid()
 
+    def apply_theme(self, mode):
+        """화면 색을 바꾼다 (auto = Windows 의 앱 모드를 따른다). 바로 적용하고 다음에 켤 때도 쓴다."""
+        self.theme = mode
+        for key, act in self.theme_acts.items():
+            act.setChecked(key == mode)
+        self.settings["theme"] = mode
+        self.save_settings()
+        self.retheme()
+
+    def retheme(self):
+        set_theme(QApplication.instance(), self.theme)
+        self.badges.clear()   # 그림 없는 칸의 바탕이 화면 색을 따른다
+        self.reload()         # 줄·칸에 넣어 둔 상태 색을 새 색으로 다시 채운다
+
+    def scheme_changed(self, scheme):
+        """Windows 의 앱 모드가 바뀌었다. 'Windows 설정을 따름' 일 때만 따라간다."""
+        if self.theme == "auto" and THEME_FIXED is None and (scheme == Qt.ColorScheme.Dark) != DARK:
+            self.retheme()
+
     def save_settings(self):
         self.settings_path.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -4716,7 +4910,7 @@ class CompareDialog(QDialog):
             image.setFixedSize(640, 360)
             image.setAlignment(Qt.AlignCenter)
             image.setWordWrap(True)
-            image.setStyleSheet("background: white; border: 1px solid #d5d9e0; color: #667085;")
+            image.setObjectName("well")
             image.setToolTip("누르면 크게 봅니다. 크게 본 상태에서 ← → 를 누르면 두 모습이 번갈아 나와 달라진 곳이 잘 보입니다.")
             image.clicked.connect(lambda k=k: self.enlarge(k))
             col = QVBoxLayout()
@@ -4811,7 +5005,7 @@ class RevOrderDialog(QDialog):
                                    + f"   {date or '?'}   {src or ''}" + (f"   · {note}" if note else ""))
             item.setData(SID, rev)
             if rev == here:
-                item.setBackground(QColor(REV_HERE))
+                item.setBackground(QColor(C["rev_here"]))
                 item.setToolTip("지금 보고 있는 덱의 장에 든 Rev")
             self.list.addItem(item)
         self.list.setCurrentRow(next((i for i in range(self.list.count()) if self.list.item(i).data(SID) == here), self.list.count() - 1))
@@ -5191,7 +5385,7 @@ class LineageDialog(QDialog):
             image = ClickLabel()
             image.setFixedSize(248, 140)
             image.setAlignment(Qt.AlignCenter)
-            image.setStyleSheet("background: white; border: 1px solid #d5d9e0; color: #667085;")
+            image.setObjectName("well")
             image.setToolTip("누르면 크게 봅니다. ← → 로 Rev 를 차례로 넘깁니다.")
             image.clicked.connect(lambda k=k: PreviewDialog(self.main, self.sides, k, parent=self).exec())
             lay.addWidget(image)
@@ -5464,7 +5658,7 @@ class SkippedDialog(QDialog):
         for short, why in others:
             item = QListWidgetItem(f"     {short}:  {why}")
             item.setFlags(Qt.ItemIsEnabled)   # 받을 수 있는 것이 아니므로 고르지 않는다
-            item.setForeground(QColor("#667085"))
+            item.setForeground(QColor(C["muted"]))
             self.list.addItem(item)
         lay.addWidget(self.list, 1)
         row = QHBoxLayout()
@@ -6264,13 +6458,10 @@ class SetupWizard(QWizard):
 
 
 def use_light(app):
-    """Windows 가 다크 모드여도 늘 밝은 화면으로 띄운다. 이 프로그램의 색은 모두 밝은 바탕을 기준으로 정해져 있어,
-    다크 모드의 기본 글자색(흰색)을 따르면 흰 버튼·흰 표 위의 글씨가 보이지 않는다 (2026-11-19 사용자 화면에서 실제로 그랬다)."""
-    try:
-        app.styleHints().setColorScheme(Qt.ColorScheme.Light)   # Qt 6.8 부터
-    except AttributeError:
-        app.setStyle("Fusion")
-        app.setPalette(app.style().standardPalette())
+    """밝은 화면으로 고정한다 (저장된 화면 색 설정도 따르지 않는다). 화면 그림을 견주는 시험이 쓴다."""
+    global THEME_FIXED
+    THEME_FIXED = "light"
+    set_theme(app, "light")
 
 
 def main():
@@ -6284,8 +6475,7 @@ def main():
     icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "SlideLib.ico"   # exe 로 묶었으면 풀린 임시 폴더에 있다
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))   # 창 제목 표시줄, 작업 표시줄, 모든 대화 창에 쓰인다
-    use_light(app)
-    app.setStyleSheet(STYLE)
+    set_theme(app, "auto")   # 저장된 화면 색은 라이브러리의 설정에 있어 Main 이 읽어서 다시 건다
     if sdb.needs_setup() and SetupWizard().exec() != QDialog.Accepted:   # 처음 켰으면 설정부터 만든다. 취소하면 끝낸다
         return
     try:
