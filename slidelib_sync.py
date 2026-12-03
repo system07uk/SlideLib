@@ -905,6 +905,7 @@ def commit(cfg, db, lib, owner):
     main = lib / "slides" / f"{sid}.pptx"
 
     def put(src, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)   # 새 라이브러리에는 slides\_history 가 아직 없다
         dest.unlink(missing_ok=True)
         shutil.move(str(src), str(dest))
 

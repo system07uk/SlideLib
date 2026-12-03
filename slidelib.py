@@ -353,6 +353,7 @@ def retire_current(db, lib, sid):
     rev = db.execute("SELECT current_rev FROM slides WHERE slide_id = ?", (sid,)).fetchone()[0]
     src, keep = lib / "slides" / f"{sid}.pptx", lib / "slides" / "_history" / f"{sid}_r{rev}.pptx"
     if src.exists():
+        keep.parent.mkdir(parents=True, exist_ok=True)   # 새 라이브러리에는 slides\_history 가 아직 없다
         keep.unlink(missing_ok=True)
         shutil.move(str(src), str(keep))
 

@@ -179,7 +179,7 @@ def remove_lock(cfg):
 
 def init_library(root):
     """라이브러리 폴더의 뼈대를 만든다. 이미 있는 것은 그대로 둔다 (기존 라이브러리를 골라도 된다)."""
-    for sub in ("_index", "slides", "thumbs"):
+    for sub in ("_index", "slides", "slides/_history", "thumbs", "thumbs/_history"):
         (Path(root) / sub).mkdir(parents=True, exist_ok=True)
 
 
