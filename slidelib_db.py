@@ -17,6 +17,8 @@ else:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scan_folder import ONLINE_ONLY, slide_info  # noqa: E402
 from slidelib_scan import scan_deck  # noqa: E402
+import slidelib_i18n as i18n  # noqa: E402
+from slidelib_i18n import tr  # noqa: E402
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS slides (
@@ -49,7 +51,7 @@ STATE_LABEL = {"로컬수정": "덱에서 고침"}
 
 
 def state_label(state):
-    return STATE_LABEL.get(state, state)
+    return tr(STATE_LABEL.get(state, state))   # 영어 화면이면 영어 이름으로
 
 
 # ---------- 설정 ----------
@@ -60,6 +62,10 @@ def state_label(state):
 DEFAULT_CATEGORY_RULES = {"default": "공통",
                           "rules": [{"category": c, "dividers": [c], "words": [c]} for c in ("기획", "설계", "운영")]}
 DEFAULT_TOC_TITLES = ["목차", "CONTENTS"]
+if i18n.LANG == "en":   # 영어 화면으로 처음 쓰는 사람의 기본값 (이미 있는 설정은 바꾸지 않는다)
+    DEFAULT_CATEGORY_RULES = {"default": "General",
+                              "rules": [{"category": c, "dividers": [c], "words": [c]} for c in ("Strategy", "Product", "Operations")]}
+    DEFAULT_TOC_TITLES = ["Contents", "Table of contents", "Agenda"]
 
 
 def config_path():
@@ -293,8 +299,8 @@ def export_where_used(db, out):
         ws.auto_filter.ref = ws.dimensions
 
     ws = wb.active
-    ws.title = "슬라이드 목록"
-    sheet(ws, ["ID", "제목", "현재 Rev", "상태", "사용 덱 수", "사용 횟수", "구버전 사용 횟수", "그중 교체 대상 덱", "라이브러리 파일"],
+    ws.title = tr("슬라이드 목록")
+    sheet(ws, ["ID", tr("제목"), tr("현재 Rev"), tr("상태"), tr("사용 덱 수"), tr("사용 횟수"), tr("구버전 사용 횟수"), tr("그중 교체 대상 덱"), tr("라이브러리 파일")],
           db.execute("""
               SELECT s.slide_id, s.title, s.current_rev, s.status,
                      COUNT(DISTINCT u.deck_path), COUNT(u.deck_path),
@@ -303,8 +309,8 @@ def export_where_used(db, out):
               GROUP BY s.slide_id ORDER BY s.prefix, s.seq"""),
           [14, 46, 9, 8, 10, 10, 14, 16, 22])
 
-    ws = wb.create_sheet("사용처")
-    sheet(ws, ["ID", "제목", "덱", "슬라이드 번호", "덱에 든 Rev", "현재 Rev", "상태", "판별 근거", "교체 대상 덱", "전체 경로"],
+    ws = wb.create_sheet(tr("사용처"))
+    sheet(ws, ["ID", tr("제목"), tr("덱"), tr("슬라이드 번호"), tr("덱에 든 Rev"), tr("현재 Rev"), tr("상태"), tr("판별 근거"), tr("교체 대상 덱"), tr("전체 경로")],
           db.execute("""
               SELECT u.slide_id, s.title, short(u.deck_path), u.slide_index, u.rev, s.current_rev, state_label(u.state), u.basis,
                      CASE d.updatable WHEN 1 THEN 'O' ELSE '' END, u.deck_path
@@ -312,8 +318,8 @@ def export_where_used(db, out):
               ORDER BY s.prefix, s.seq, u.deck_path, u.slide_index"""),
           [14, 46, 70, 12, 11, 9, 12, 10, 12, 60])
 
-    ws = wb.create_sheet("개정 이력")
-    sheet(ws, ["ID", "Rev", "처음 나온 날짜", "출처 덱", "번호", "보관 파일"],
+    ws = wb.create_sheet(tr("개정 이력"))
+    sheet(ws, ["ID", "Rev", tr("처음 나온 날짜"), tr("출처 덱"), tr("번호"), tr("보관 파일")],
           db.execute("SELECT slide_id, rev, first_seen, short(source_deck), source_index, file FROM revisions ORDER BY slide_id, rev"),
           [14, 6, 14, 70, 6, 34])
     wb.save(out)

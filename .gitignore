@@ -7,3 +7,5 @@ build/
 slidelib_config*.json
 *.lnk
 .venv/
+# 고른 화면 언어
+slidelib_ui.json

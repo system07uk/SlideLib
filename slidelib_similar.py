@@ -20,6 +20,7 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+from slidelib_i18n import tr
 
 try:
     import numpy as np
@@ -59,6 +60,7 @@ ROLES = [
     ("결론", "결론·요청", r"결론|요약|요청|의사결정|건의|맺음|summary|시사점|종합"),
     ("참고", "참고·부록", r"부록|별첨|참고|용어|appendix|faq|첨부"),
 ]
+ROLES = [(name, tr(label), words) for name, label, words in ROLES]   # 보이는 이름은 지금 언어로 (이름 자체는 대장에 적는 값이라 그대로)
 ROLE_LABEL = {name: label for name, label, _ in ROLES}
 RULE_ORDER = ("참고", "결론", "효과", "계획", "문제점", "대안", "현황")   # 제목에 여러 말이 있을 때 먼저 보는 차례 ("개선 효과" → 효과)
 # 이웃 투표로 제안하는 기준: 가장 가까운 15장 안에 사용자가 역할을 정한 슬라이드가 2장 이상 있고, 그중 한 역할이 60% 이상.
@@ -157,7 +159,7 @@ def download(cfg=None, progress=None, cancelled=None):
                 if cancelled and cancelled():
                     f.close()
                     part.unlink(missing_ok=True)
-                    raise SystemExit("모델 받기를 멈췄습니다.")
+                    raise SystemExit(tr("모델 받기를 멈췄습니다."))
                 block = r.read(1 << 20)
                 if not block:
                     break
@@ -168,7 +170,7 @@ def download(cfg=None, progress=None, cancelled=None):
                     progress(got, total)
         if part.stat().st_size != size or h.hexdigest() != sha:
             part.unlink(missing_ok=True)
-            raise SystemExit(f"받은 파일이 올바르지 않습니다: {name}")
+            raise SystemExit(tr("받은 파일이 올바르지 않습니다: {name}").format(name=name))
         os.replace(part, dest)
     return folder
 
@@ -593,13 +595,13 @@ def next_why(why):
     """덱 빌더 추천의 까닭을 짧은 글로."""
     parts = []
     if why["after"]:
-        parts.append(f"바로 뒤 {why['after']}번")
+        parts.append(tr("바로 뒤 {0}번").format(why['after']))
     if why["decks"]:
-        parts.append(f"같은 덱 {why['decks']}곳")
+        parts.append(tr("같은 덱 {0}곳").format(why['decks']))
     if why["text"] >= 40 or not parts:
-        parts.append(f"주제 {why['text']}%")
+        parts.append(tr("주제 {0}%").format(why['text']))
     if why.get("same"):
-        parts.append(f"같은 장표 +{len(why['same'])}")
+        parts.append(tr("같은 장표 +{0}").format(len(why['same'])))
     return " · ".join(parts)
 
 
@@ -607,14 +609,14 @@ def why_text(why):
     """추천한 까닭을 짧은 글로."""
     parts = []
     if why["text"] >= 25:
-        parts.append(f"내용 {why['text']}%")
+        parts.append(tr("내용 {0}%").format(why['text']))
     if why["after"]:
-        parts.append(f"바로 뒤 {why['after']}번")
+        parts.append(tr("바로 뒤 {0}번").format(why['after']))
     elif why["decks"]:
-        parts.append(f"같은 덱 {why['decks']}곳")
+        parts.append(tr("같은 덱 {0}곳").format(why['decks']))
     if why.get("same"):
-        parts.append(f"같은 장표 +{len(why['same'])}")
-    return " · ".join(parts) or f"내용 {why['text']}%"
+        parts.append(tr("같은 장표 +{0}").format(len(why['same'])))
+    return " · ".join(parts) or tr("내용 {0}%").format(why['text'])
 
 
 def main():
@@ -624,26 +626,25 @@ def main():
     cfg = sdb.load_config()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if np is None:
-        raise SystemExit("numpy 가 없습니다.")
+        raise SystemExit(tr("numpy 가 없습니다."))
     if cmd == "download":
         download(cfg, lambda got, total: print(f"\r{got / 1e6:.0f} / {total / 1e6:.0f} MB", end="", flush=True))
-        print("\n받았습니다:", model_dir(cfg))
+        print(tr("\n받았습니다:"), model_dir(cfg))
         return
     t0 = time.time()
     index = Index(cfg)
-    print(f"슬라이드 {len(index.ids)} · 색인 {time.time() - t0:.1f}초 · 벡터 없는 것 {index.pending()} · "
-          f"모델 {'있음' if model_ready(cfg) else '없음'} · 실행 도구 {'있음' if runtime_ready() else '없음'}")
+    print(tr("슬라이드 {0} · 색인 {1:.1f}초 · 벡터 없는 것 {2} · 모델 {3} · 실행 도구 {4}").format(len(index.ids), time.time() - t0, index.pending(), tr('있음') if model_ready(cfg) else tr('없음'), tr('있음') if runtime_ready() else tr('없음')))
     embedder = Embedder(cfg) if model_ready(cfg) and runtime_ready() else None
     if cmd == "build" and embedder:
         t0 = time.time()
         n = index.embed_pending(embedder, lambda done, total: print(f"\r{done} / {total}", end="", flush=True))
-        print(f"\n벡터 {n}개 · {time.time() - t0:.0f}초")
+        print(tr("\n벡터 {n}개 · {0:.0f}초").format(time.time() - t0, n=n))
     elif cmd == "related":
         db = sdb.connect(cfg)
         title = dict(db.execute("SELECT slide_id, title FROM slides"))
         print(sys.argv[2], title.get(sys.argv[2]))
         found, base_same = index.related(sys.argv[2], 15)
-        print("  기준과 같은 장표:", ", ".join(base_same) or "없음")
+        print(tr("  기준과 같은 장표:"), ", ".join(base_same) or tr("없음"))
         for sid, score, why in found:
             print(f"  {score:.2f}  {sid}  {why_text(why)}  |  {title[sid]}")
     elif cmd == "roles":
@@ -651,8 +652,8 @@ def main():
         title = dict(db.execute("SELECT slide_id, title FROM slides"))
         guess = index.guess_roles()
         shapes = index.load_shapes()
-        print("역할 제안", len(guess), dict(collections.Counter(f"{r}/{how}" for r, how in guess.values())))
-        print("형태", dict(collections.Counter(shapes.values())))
+        print(tr("역할 제안"), len(guess), dict(collections.Counter(f"{r}/{how}" for r, how in guess.values())))
+        print(tr("형태"), dict(collections.Counter(shapes.values())))
         import random
         random.seed(5)
         for sid in random.sample(sorted(guess), min(30, len(guess))):

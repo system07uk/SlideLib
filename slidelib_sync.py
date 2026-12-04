@@ -28,6 +28,7 @@ import slidelib as sl
 import slidelib_db as sdb
 from scan_folder import ONLINE_ONLY, slide_info
 from slidelib_scan import NS, R_ID, _rels, scan_deck
+from slidelib_i18n import tr
 
 LINK_SIMILARITY = 0.7     # 태그가 없는 슬라이드를 "같은 장표의 개정"으로 잇는 최소 본문 유사도. 이보다 낮으면 별개 슬라이드로 등록한다
 SLIDES_PER_MINUTE = 10    # 예상 시간 계산용 (원본 파일 변환 속도)
@@ -219,7 +220,7 @@ def load_rows(cfg, db):
     for folder in cfg["scan_folders"]:
         folder = Path(folder)
         if not folder.is_dir():
-            skipped.append((str(folder), "폴더를 찾을 수 없음", str(folder)))
+            skipped.append((str(folder), tr("폴더를 찾을 수 없음"), str(folder)))
             continue
         for p in sorted(folder.rglob("*.pptx")):
             key = str(p.resolve()).lower()
@@ -248,7 +249,7 @@ def load_rows(cfg, db):
                                (path, st.st_mtime, st.st_size, json.dumps(slides, ensure_ascii=False), sig))
                 elif c:   # 대장에서 덱이 통째로 빠지지 않도록 지난 스캔 결과를 쓴다. 캐시는 그대로 두므로 다음 스캔에서 다시 읽는다
                     slides = json.loads(c[2])
-                    skipped.append((sdb.short(cfg, path), f"지금은 읽을 수 없어 지난 스캔 결과를 사용함 ({error})", path))
+                    skipped.append((sdb.short(cfg, path), tr("지금은 읽을 수 없어 지난 스캔 결과를 사용함 ({error})").format(error=error), path))
                 else:
                     skipped.append((sdb.short(cfg, path), error, path))
                     continue
@@ -301,7 +302,7 @@ class Known:
                 self.own_full[sid].setdefault(h_full, rev)
                 self.texts[sid][h_text].add(rev)
         if self.current and not self.revs:   # 대장을 못 읽은 채 스캔하면 모든 장을 새것으로 등록해 버린다 (2026-11-06 에 실제로 일어남). 미리 막는다
-            raise SystemExit("대장의 Rev 정보를 읽지 못했습니다. 스캔을 멈춥니다. (slides 는 있는데 revisions 가 비어 있음)")
+            raise SystemExit(tr("대장의 Rev 정보를 읽지 못했습니다. 스캔을 멈춥니다. (slides 는 있는데 revisions 가 비어 있음)"))
         self.copies = set()   # 덱 안에서 복제해 고친 장 {(덱, 번호)} — mark_copies 가 채운다
 
     def mark_copies(self, rows):
@@ -491,7 +492,7 @@ def quick_check(cfg, db):
     changed = digest() != before
     if changed:
         try:
-            sdb.export_where_used(db, Path(cfg["library_root"]) / "사용처.xlsx")
+            sdb.export_where_used(db, Path(cfg["library_root"]) / tr("사용처.xlsx"))
         except PermissionError:   # 엑셀에서 열어 둔 경우. 다음에 다시 쓴다
             pass
     return plan, changed
@@ -590,10 +591,10 @@ def make_plan(cfg, db, rows=None, skipped=None):
             continue   # 방금 다른 덱에서 같은 내용으로 올라갔다 (복제한 덱). 태그만 고치면 된다
         if sid in edited:   # 덱에서도 고치고 라이브러리 원본도 고쳤다: 원본을 새 Rev 로 올리고, 덱의 것은 사람이 정한다
             plan["conflicts"].append({"sid": sid, "deck": r["deck"], "index": r["index"], "title": r["title"],
-                                      "why": "라이브러리 원본도 고쳐져 있습니다. 원본이 새 Rev 가 됩니다"})
+                                      "why": tr("라이브러리 원본도 고쳐져 있습니다. 원본이 새 Rev 가 됩니다")})
             continue
         if u["state"] == "충돌" or sid in promoted_now:
-            why = "구버전(r%d)을 고쳤습니다. 최신은 r%d" % (u["rev"], K.current[sid]) if u["state"] == "충돌" else "같은 Rev 를 다른 덱에서도 다르게 고쳤습니다"
+            why = tr("구버전(r%d)을 고쳤습니다. 최신은 r%d") % (u["rev"], K.current[sid]) if u["state"] == "충돌" else tr("같은 Rev 를 다른 덱에서도 다르게 고쳤습니다")
             plan["conflicts"].append({"sid": sid, "deck": r["deck"], "index": r["index"], "title": r["title"], "why": why})
             continue
         if r["deck"] in open_decks:
@@ -704,47 +705,47 @@ def make_plan(cfg, db, rows=None, skipped=None):
 
 def describe(cfg, plan):
     """계획을 사람이 읽는 글로."""
-    lines = [f"스캔: 덱 {plan['decks']}개, 슬라이드 {plan['slides']}장"]
+    lines = [tr("스캔: 덱 {0}개, 슬라이드 {1}장").format(plan['decks'], plan['slides'])]
     if plan["purge"]:
-        lines.append(f"없어진 PPT 파일 {len(plan['gone_decks'])}개에서만 쓰이던 슬라이드 {len(plan['purge'])}건을 라이브러리에서 완전히 삭제합니다")
+        lines.append(tr("없어진 PPT 파일 {0}개에서만 쓰이던 슬라이드 {1}건을 라이브러리에서 완전히 삭제합니다").format(len(plan['gone_decks']), len(plan['purge'])))
     if plan["restore"]:
-        lines.append(f"스캔 폴더를 뺄 때 제외했던 슬라이드 {len(plan['restore'])}건이 다시 스캔 범위에 들어와 되살립니다 (원래 ID 그대로)")
+        lines.append(tr("스캔 폴더를 뺄 때 제외했던 슬라이드 {0}건이 다시 스캔 범위에 들어와 되살립니다 (원래 ID 그대로)").format(len(plan['restore'])))
     if plan["new_slides"]:
         n = sum(len(x) for x in plan["new_slides"])
-        lines.append(f"새로 등록할 슬라이드 {len(plan['new_slides'])}건" + (f" (이전 Rev 포함 파일 {n}개)" if n != len(plan["new_slides"]) else ""))
+        lines.append(tr("새로 등록할 슬라이드 {0}건").format(len(plan['new_slides'])) + (tr(" (이전 Rev 포함 파일 {n}개)").format(n=n) if n != len(plan["new_slides"]) else ""))
     if plan.get("copies"):
-        lines.append(f"   그중 덱 안에서 복제해 고친 장 {len(plan['copies'])}장 → 원본의 개정·충돌이 아니라 별개의 새 슬라이드로 등록")
-        lines += [f"      {sdb.short(cfg, c['deck'])} #{c['index']}  ({c['sid']} 을 복제)" for c in plan["copies"][:10]]
+        lines.append(tr("   그중 덱 안에서 복제해 고친 장 {0}장 → 원본의 개정·충돌이 아니라 별개의 새 슬라이드로 등록").format(len(plan['copies'])))
+        lines += [tr("      {0} #{1}  ({2} 을 복제)").format(sdb.short(cfg, c['deck']), c['index'], c['sid']) for c in plan["copies"][:10]]
     if plan["new_revs"]:
-        lines.append(f"기존 슬라이드의 새 Rev {sum(len(x['revs']) for x in plan['new_revs'])}건 (태그 없는 덱에서 찾음)")
+        lines.append(tr("기존 슬라이드의 새 Rev {0}건 (태그 없는 덱에서 찾음)").format(sum(len(x['revs']) for x in plan['new_revs'])))
     if plan.get("checkin"):
-        lines.append(f"라이브러리 원본을 직접 고친 슬라이드 {len(plan['checkin'])}건 → 새 Rev")
+        lines.append(tr("라이브러리 원본을 직접 고친 슬라이드 {0}건 → 새 Rev").format(len(plan['checkin'])))
         lines.append("   " + ", ".join(plan["checkin"][:12]) + (" …" if len(plan["checkin"]) > 12 else ""))
     if plan["promote"]:
-        lines.append(f"덱에서 고친 슬라이드 {len(plan['promote'])}건 → 새 Rev")
-        lines += [f"   {p['sid']}  r{p['rev']}{' (덮어씀)' if p['collapse'] else ''}  ← {sdb.short(cfg, p['deck'])} #{p['index']}" for p in plan["promote"][:15]]
+        lines.append(tr("덱에서 고친 슬라이드 {0}건 → 새 Rev").format(len(plan['promote'])))
+        lines += [f"   {p['sid']}  r{p['rev']}{tr(' (덮어씀)') if p['collapse'] else ''}  ← {sdb.short(cfg, p['deck'])} #{p['index']}" for p in plan["promote"][:15]]
     if plan["retag"]:
-        lines.append(f"태그를 적을 작업 덱 {len(plan['retag'])}개 (슬라이드 {sum(plan['retag'].values())}장, 덱은 먼저 백업)")
+        lines.append(tr("태그를 적을 작업 덱 {0}개 (슬라이드 {1}장, 덱은 먼저 백업)").format(len(plan['retag']), sum(plan['retag'].values())))
     if plan.get("tidy"):
-        lines.append(f"쓰는 덱이 없는 Rev 약 {len(plan['tidy'])}개 → 제외 보관으로 옮김 ([제외한 슬라이드…]에서 되살릴 수 있음)")
+        lines.append(tr("쓰는 덱이 없는 Rev 약 {0}개 → 제외 보관으로 옮김 ([제외한 슬라이드…]에서 되살릴 수 있음)").format(len(plan['tidy'])))
         lines.append("   " + ", ".join(f"{sid} r{rev}" for sid, rev in plan["tidy"][:8]) + (" …" if len(plan["tidy"]) > 8 else ""))
     if plan.get("tidy_held"):
-        lines.append(f"쓰는 덱이 없는 Rev 가 {plan['tidy_held']}개인데, 덱이 쓰는 슬라이드가 절반도 안 되어 자동으로 정리하지 않습니다 (덱을 제대로 읽지 못했을 수 있습니다)")
+        lines.append(tr("쓰는 덱이 없는 Rev 가 {0}개인데, 덱이 쓰는 슬라이드가 절반도 안 되어 자동으로 정리하지 않습니다 (덱을 제대로 읽지 못했을 수 있습니다)").format(plan['tidy_held']))
     if plan["conflicts"]:
-        lines.append(f"자동으로 정할 수 없는 것 {len(plan['conflicts'])}건 (현황 탭에서 '충돌'로 표시)")
+        lines.append(tr("자동으로 정할 수 없는 것 {0}건 (현황 탭에서 '충돌'로 표시)").format(len(plan['conflicts'])))
         lines += [f"   {c['sid']}  {sdb.short(cfg, c['deck'])} #{c['index']}: {c['why']}" for c in plan["conflicts"][:10]]
     busy = set(plan["retag"]) | {s["src_deck"] for revs in plan["new_slides"] for s in revs} | {p["src_deck"] for p in plan["promote"]} \
         | {s["src_deck"] for x in plan["new_revs"] for s in x["revs"]}
     live = [d for d in plan.get("live_decks") or [] if d in busy]
     if live:
-        lines.append("PowerPoint 에 열려 있는 덱 (닫지 않아도 됩니다. 지금 화면의 내용으로 읽고, 태그는 열린 문서에 적습니다 — 저장은 PowerPoint 가 합니다): "
+        lines.append(tr("PowerPoint 에 열려 있는 덱 (닫지 않아도 됩니다. 지금 화면의 내용으로 읽고, 태그는 열린 문서에 적습니다 — 저장은 PowerPoint 가 합니다): ")
                      + ", ".join(Path(d).name for d in live))
     if plan["skipped_open"]:
-        lines.append("다른 곳에서 열려 있어 이번에는 건너뛰는 덱: " + ", ".join(Path(d).name for d in plan["skipped_open"]))
+        lines.append(tr("다른 곳에서 열려 있어 이번에는 건너뛰는 덱: ") + ", ".join(Path(d).name for d in plan["skipped_open"]))
     if plan["minutes"]:
-        lines.append(f"예상 시간: 약 {plan['minutes']}분 (원본 파일 {plan['files']}개 변환, 10장에 약 1분)")
+        lines.append(tr("예상 시간: 약 {0}분 (원본 파일 {1}개 변환, 10장에 약 1분)").format(plan['minutes'], plan['files']))
     elif not plan["restore"] and not plan["purge"]:
-        lines.append("새로 등록하거나 고칠 것이 없습니다.")
+        lines.append(tr("새로 등록하거나 고칠 것이 없습니다."))
     return "\n".join(lines)
 
 
@@ -871,7 +872,7 @@ def explain(e):
     info = getattr(e, "excepinfo", None)
     text = (info[2] if info and info[2] else str(e)).strip()
     if "cannot be modified" in text:
-        return "PowerPoint 가 이 덱의 수정을 막고 있습니다 (편집이 제한된 글꼴이나 보호 설정)"
+        return tr("PowerPoint 가 이 덱의 수정을 막고 있습니다 (편집이 제한된 글꼴이나 보호 설정)")
     return text[:120]
 
 
@@ -954,17 +955,17 @@ def verify_retag(path, before, tags):
         except Exception:
             time.sleep(2)
     if after is None:
-        return "저장한 덱을 읽을 수 없음"
+        return tr("저장한 덱을 읽을 수 없음")
     if len(after) != len(before):
-        return f"슬라이드 수가 달라짐: {len(before)} → {len(after)}"
+        return tr("슬라이드 수가 달라짐: {0} → {1}").format(len(before), len(after))
     for b, a in zip(before, after):
         if (b["h_full"], b["h_text"]) != (a["h_full"], a["h_text"]) and " ".join(b["text"].split()) != " ".join(a["text"].split()):
-            return f"{a['index']}번 슬라이드 내용이 달라짐"
+            return tr("{0}번 슬라이드 내용이 달라짐").format(a['index'])
         want = tags.get(a["index"])
         if want is None and a["tags"] != b["tags"]:
-            return f"{a['index']}번: 대상이 아닌 슬라이드의 태그가 바뀜"
+            return tr("{0}번: 대상이 아닌 슬라이드의 태그가 바뀜").format(a['index'])
         if want is not None and any(a["tags"].get(k) != v for k, v in want.items()):
-            return f"{a['index']}번: 태그가 계획과 다름"
+            return tr("{0}번: 태그가 계획과 다름").format(a['index'])
     return None
 
 
@@ -1003,25 +1004,25 @@ def retag_decks(cfg, db, lib, app, tick=None, cancelled=None, force=None):
             pres = slidelib_ppt.find_live(f, slidelib_ppt.live_decks(app))
             if pres is not None:   # 이 PowerPoint 에 열려 있는 덱: 파일이 아니라 열린 문서에 직접 적는다 (저장은 PowerPoint 가 한다)
                 if any(texts[deck].get(i) != h for i, (_, h) in plan.items()):
-                    problems.append((sdb.short(cfg, deck), "스캔하는 사이에 덱이 바뀌어 태그를 적지 않음"))
+                    problems.append((sdb.short(cfg, deck), tr("스캔하는 사이에 덱이 바뀌어 태그를 적지 않음")))
                     continue
                 try:
                     n = slidelib_ppt.write_live_tags(app, pres, {i: t for i, (t, _) in plan.items()}, uids[deck])
                 except Exception as e:
-                    problems.append((sdb.short(cfg, deck), "열린 문서에 태그를 적지 못했습니다 (다음 스캔에서 다시 적습니다): " + explain(e)))
+                    problems.append((sdb.short(cfg, deck), tr("열린 문서에 태그를 적지 못했습니다 (다음 스캔에서 다시 적습니다): ") + explain(e)))
                     continue
-                sdb.log(db, "태그 기록", deck_path=deck, detail=f"{n}장, PowerPoint 에 열린 문서에 기록 (저장은 PowerPoint 가)")
+                sdb.log(db, "태그 기록", deck_path=deck, detail=tr("{n}장, PowerPoint 에 열린 문서에 기록 (저장은 PowerPoint 가)").format(n=n))
                 db.commit()
                 done += 1
                 continue
             if sl.is_open(f, opened):
-                problems.append((sdb.short(cfg, deck), "다른 곳에서 열려 있어 태그를 적지 못함"))
+                problems.append((sdb.short(cfg, deck), tr("다른 곳에서 열려 있어 태그를 적지 못함")))
                 continue
             # 임시 복사본에 태그를 적고 확인한 뒤 원본에 덮어쓴다. 실패하면 원본은 그대로다
             tmp, seen = sl.working_copy(f)
             before = scan_slides(tmp)
             if any(i > len(before) or before[i - 1]["h_text"] != h for i, (_, h) in plan.items()):
-                problems.append((sdb.short(cfg, deck), "스캔하는 사이에 덱이 바뀌어 태그를 적지 않음"))
+                problems.append((sdb.short(cfg, deck), tr("스캔하는 사이에 덱이 바뀌어 태그를 적지 않음")))
                 continue
             tags = {i: t for i, (t, _) in plan.items()}
             app = ri.live_app(app)
@@ -1034,20 +1035,20 @@ def retag_decks(cfg, db, lib, app, tick=None, cancelled=None, force=None):
                 # 편집이 제한된 글꼴이 든 덱: PowerPoint 는 수정을 막는다. 복사본을 다시 떠서 파일에 직접 적는다 (확인은 아래에서 똑같이 한다)
                 tmp, seen = sl.working_copy(f)
                 write_tags_xml(tmp, tags)
-                direct = ", PowerPoint 가 수정을 막는 덱이라 파일에 직접 기록"
+                direct = tr(", PowerPoint 가 수정을 막는 덱이라 파일에 직접 기록")
             err = verify_retag(tmp, before, tags)
             if err:
-                problems.append((sdb.short(cfg, deck), f"태그를 적지 않았습니다. 덱은 그대로입니다: {err}"))
+                problems.append((sdb.short(cfg, deck), tr("태그를 적지 않았습니다. 덱은 그대로입니다: {err}").format(err=err)))
                 continue
             bak = sl.put_back(lib, tmp, f, stamp, seen)
-            sdb.log(db, "태그 기록", deck_path=deck, detail=f"{len(tags)}장, 백업 {bak}{direct}")
+            sdb.log(db, "태그 기록", deck_path=deck, detail=tr("{0}장, 백업 {bak}{direct}").format(len(tags), bak=bak, direct=direct))
             db.commit()
             done += 1
         except Exception as e:
-            problems.append((sdb.short(cfg, deck), "태그를 적지 못했습니다. 덱은 그대로입니다: " + sl.why(e)))
+            problems.append((sdb.short(cfg, deck), tr("태그를 적지 못했습니다. 덱은 그대로입니다: ") + sl.why(e)))
         finally:
             if tick:
-                tick(f"태그 기록: {f.name}")
+                tick(tr("태그 기록: {0}").format(f.name))
     return done, problems
 
 
@@ -1078,9 +1079,9 @@ def run(cfg, db, plan, progress=None, cancelled=None):
     checked = 0
     if plan.get("checkin"):
         refresh_usages(cfg, db)   # 이전 Rev 를 보관하려면 그 Rev 가 지금 어느 덱 몇 번에 있는지 알아야 한다
-        checked = sl.checkin(cfg, db, lib, plan["checkin"], "원본 파일을 직접 수정", True, refresh=False)
+        checked = sl.checkin(cfg, db, lib, plan["checkin"], tr("원본 파일을 직접 수정"), True, refresh=False)
         for sid in plan["checkin"]:
-            tick(f"라이브러리 원본 반영: {sid}")
+            tick(tr("라이브러리 원본 반영: {sid}").format(sid=sid))
 
     owners = []
     seq = collections.Counter({p: n for p, n in db.execute(
@@ -1089,14 +1090,14 @@ def run(cfg, db, plan, progress=None, cancelled=None):
         prefix = revs[-1]["prefix"]
         seq[prefix] += 1
         sid = cfg["id_format"].format(prefix=prefix, seq=seq[prefix])
-        owners.append({"kind": "new", "sid": sid, "prefix": prefix, "seq": seq[prefix], "note": "스캔 시 자동 등록",
+        owners.append({"kind": "new", "sid": sid, "prefix": prefix, "seq": seq[prefix], "note": tr("스캔 시 자동 등록"),
                        "jobs": [{"rev": i, "spec": s} for i, s in enumerate(revs, start=1)]})
     for x in plan["new_revs"]:
         base = db.execute("SELECT current_rev FROM slides WHERE slide_id = ?", (x["sid"],)).fetchone()[0]
-        owners.append({"kind": "revs", "sid": x["sid"], "note": "스캔 시 자동 개정 (태그 없는 덱)",
+        owners.append({"kind": "revs", "sid": x["sid"], "note": tr("스캔 시 자동 개정 (태그 없는 덱)"),
                        "jobs": [{"rev": base + i, "spec": s} for i, s in enumerate(x["revs"], start=1)]})
     for p in plan["promote"]:
-        owners.append({"kind": "promote", "sid": p["sid"], "note": p.get("note") or "덱에서 수정" + (" (덮어씀)" if p["collapse"] else ""),
+        owners.append({"kind": "promote", "sid": p["sid"], "note": p.get("note") or tr("덱에서 수정") + (tr(" (덮어씀)") if p["collapse"] else ""),
                        "jobs": [{"rev": p["rev"], "spec": p}]})
 
     by_deck = collections.defaultdict(list)
@@ -1161,7 +1162,7 @@ def run(cfg, db, plan, progress=None, cancelled=None):
                         ri.extract_slide(app, copy, position[j["spec"]["src_index"]], j["out"], tags=j["tags"], thumb=j["thumb"])
                         j["state"] = extracted(j["out"], j["spec"])
                         if j["state"] is None:
-                            raise RuntimeError("뽑은 내용이 스캔한 것과 다름")
+                            raise RuntimeError(tr("뽑은 내용이 스캔한 것과 다름"))
                     except Exception as e:
                         j["out"].unlink(missing_ok=True)
                         o["failed"].append(explain(e))
@@ -1186,32 +1187,32 @@ def run(cfg, db, plan, progress=None, cancelled=None):
     finally:
         ri.stop_app(app, was_running)
     report["unread"] = refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return report
 
 
 def summarize(report):
-    lines = [f"새로 등록 {report['registered']}건, 개정 {report['revised']}건, 태그를 적은 덱 {report['retagged']}개"
-             + (f", 되살림 {report['restored']}건" if report.get("restored") else "")
-             + (f", 없어진 파일의 슬라이드 완전 삭제 {report['purged']}건" if report.get("purged") else "")
-             + (f", 라이브러리 원본 수정 반영 {report['checked_in']}건" if report.get("checked_in") else "")]
+    lines = [tr("새로 등록 {0}건, 개정 {1}건, 태그를 적은 덱 {2}개").format(report['registered'], report['revised'], report['retagged'])
+             + (tr(", 되살림 {0}건").format(report['restored']) if report.get("restored") else "")
+             + (tr(", 없어진 파일의 슬라이드 완전 삭제 {0}건").format(report['purged']) if report.get("purged") else "")
+             + (tr(", 라이브러리 원본 수정 반영 {0}건").format(report['checked_in']) if report.get("checked_in") else "")]
     if report.get("tidied"):
-        lines.append(f"쓰는 덱이 없는 Rev {report['tidied']}개를 제외 보관으로 옮겼습니다 ([제외한 슬라이드…]에서 되살릴 수 있습니다)")
+        lines.append(tr("쓰는 덱이 없는 Rev {0}개를 제외 보관으로 옮겼습니다 ([제외한 슬라이드…]에서 되살릴 수 있습니다)").format(report['tidied']))
     if report["cancelled"]:
-        lines.append("중간에 멈췄습니다. 나머지는 다음 스캔에서 이어서 합니다.")
+        lines.append(tr("중간에 멈췄습니다. 나머지는 다음 스캔에서 이어서 합니다."))
     if report["failed"]:
         why = collections.Counter(w[0] for _, w in report["failed"])
-        lines.append(f"실패 {len(report['failed'])}건 (다음 스캔에서 다시 시도)")
-        lines += [f"   {n}건: {text}" for text, n in why.most_common(5)]
+        lines.append(tr("실패 {0}건 (다음 스캔에서 다시 시도)").format(len(report['failed'])))
+        lines += [tr("   {n}건: {text}").format(n=n, text=text) for text, n in why.most_common(5)]
     lines += [f"{deck}: {why}" for deck, why in report["problems"]]
     # 건너뛴 파일은 (짧은 경로, 까닭, 전체 경로) 셋이다. OneDrive 에만 있는 것은 고장이 아니므로 따로 센다
     unread = [(deck, why) for deck, why, *_ in report.get("unread") or [] if why != ONLINE]
     cloud = sum(1 for _, why, *_ in report.get("unread") or [] if why == ONLINE)
     if unread:
-        lines.append("읽지 못한 파일 (다음 스캔에서 다시 읽습니다):")
+        lines.append(tr("읽지 못한 파일 (다음 스캔에서 다시 읽습니다):"))
         lines += [f"   {deck}: {why}" for deck, why in unread[:8]]
     if cloud:
-        lines.append(f"OneDrive 에만 있어 읽지 않은 PPT {cloud}개 (왼쪽 트리의 ☁ 에서 이 PC 로 받으면 읽습니다)")
+        lines.append(tr("OneDrive 에만 있어 읽지 않은 PPT {cloud}개 (왼쪽 트리의 ☁ 에서 이 PC 로 받으면 읽습니다)").format(cloud=cloud))
     return "\n".join(lines)
 
 
@@ -1228,9 +1229,9 @@ def resolve(cfg, db, deck, index, mode, progress=None):
     K.mark_copies(rows)
     u = classify(row, K) if row else None
     if not u or u["state"] not in ("충돌", "로컬수정"):
-        raise SystemExit("이 슬라이드는 지금 충돌 상태가 아닙니다. 다시 스캔해 주세요.")
+        raise SystemExit(tr("이 슬라이드는 지금 충돌 상태가 아닙니다. 다시 스캔해 주세요."))
     if not row.get("live") and sl.is_open(Path(deck)):   # 이 PC 의 PowerPoint 에 열린 덱은 열린 문서에서 뽑고 적으므로 닫지 않아도 된다
-        raise SystemExit("덱이 다른 곳에서 열려 있거나 PowerPoint 가 응답하지 않습니다. 잠시 뒤 다시 해 주세요.")
+        raise SystemExit(tr("덱이 다른 곳에서 열려 있거나 PowerPoint 가 응답하지 않습니다. 잠시 뒤 다시 해 주세요."))
     plan = {"promote": [], "conflicts": [], "new_slides": [], "new_revs": [], "retag": {deck: 1}, "files": 1}
     if mode == "new_rev":
         plan["promote"] = [{"sid": u["sid"], "rev": K.current[u["sid"]] + 1, "collapse": False, "h_full": row["h_full"],
@@ -1249,18 +1250,18 @@ def detach_revision(cfg, db, lib, app, sid, rev):
     """
     revs = [r for (r,) in db.execute("SELECT rev FROM revisions WHERE slide_id = ? ORDER BY rev", (sid,))]
     if rev not in revs:
-        raise SystemExit(f"{sid} 에 Rev {rev} 가 없습니다.")
+        raise SystemExit(tr("{sid} 에 Rev {rev} 가 없습니다.").format(sid=sid, rev=rev))
     if len(revs) < 2:
-        raise SystemExit("Rev 가 하나뿐인 슬라이드는 분리할 수 없습니다.")
+        raise SystemExit(tr("Rev 가 하나뿐인 슬라이드는 분리할 수 없습니다."))
     old_prefix, category, current = db.execute("SELECT prefix, category, current_rev FROM slides WHERE slide_id = ?", (sid,)).fetchone()
     prefix, category = sdb.with_defaults(dict(cfg))["id_prefix"], category or old_prefix   # 새 ID 는 프로그램이 매기고, 분류는 원래 슬라이드의 것
     main = lib / "slides" / f"{sid}.pptx"
     src = main if rev == current else history_file(lib, sid, rev)   # 현재본은 slides/ 에, 이전 Rev 는 _history 에 있다
     prev = max(r for r in revs if r != rev)
     if not src.exists():
-        raise SystemExit("이 Rev 의 파일이 보관되어 있지 않아 분리할 수 없습니다.")
+        raise SystemExit(tr("이 Rev 의 파일이 보관되어 있지 않아 분리할 수 없습니다."))
     if rev == current and not history_file(lib, sid, prev).exists():
-        raise SystemExit(f"앞 Rev(r{prev})의 파일이 보관되어 있지 않아 최신 Rev 를 떼어 낼 수 없습니다.")
+        raise SystemExit(tr("앞 Rev(r{prev})의 파일이 보관되어 있지 않아 최신 Rev 를 떼어 낼 수 없습니다.").format(prev=prev))
     h_full, h_text = db.execute("SELECT h_full, h_text FROM revisions WHERE slide_id = ? AND rev = ?", (sid, rev)).fetchone()
     seq = 1 + (db.execute("SELECT MAX(seq) FROM (SELECT prefix, seq FROM slides UNION ALL SELECT prefix, seq FROM removed) WHERE prefix = ?",
                           (prefix,)).fetchone()[0] or 0)
@@ -1282,7 +1283,7 @@ def detach_revision(cfg, db, lib, app, sid, rev):
                    (new, prefix, seq, info["title"], 1, cfg["lib_id"], f"slides/{new}.pptx", f"thumbs/{new}.png", sdb.now(),
                     category, info["text"].lower()))
         db.execute("UPDATE revisions SET slide_id = ?, rev = 1, file = ?, note = ? WHERE slide_id = ? AND rev = ?",
-                   (new, f"slides/{new}.pptx", f"{sid} r{rev} 에서 분리", sid, rev))
+                   (new, f"slides/{new}.pptx", tr("{sid} r{rev} 에서 분리").format(sid=sid, rev=rev), sid, rev))
         db.execute("UPDATE rev_alias SET slide_id = ?, rev = 1 WHERE slide_id = ? AND rev = ?", (new, sid, rev))
         if rev == current:   # 최신 Rev 를 뗐으면 그 앞 Rev 가 다시 현재본
             shutil.move(str(history_file(lib, sid, prev)), str(main))
@@ -1323,7 +1324,7 @@ def split_revision(cfg, db, sid, rev, retag=True):
     finally:
         ri.stop_app(app, was_running)
     refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return new, problems
 
 
@@ -1340,13 +1341,13 @@ def remove_revision(cfg, db, sid, rev):
     # 직접 뺀 내용은 스캔해도 다시 등록하지 않는다. 그런데 글·그림이 같은 Rev 가 라이브러리에 남아 있으면(서식만 고친 Rev)
     # 그 내용을 막을 수 없다: 막으면 남은 Rev 까지 등록 대상에서 빠진다. 그때는 내용을 기억하지 않는 까닭으로 뺀다
     shared = db.execute("SELECT 1 FROM revisions WHERE h_text = ? AND slide_id != ?", (h_text, new)).fetchone()
-    sl.remove(cfg, db, lib, [new], True, reason="duplicate" if shared else "manual", action="Rev 제외", notes={new: f"{sid} r{rev} 만 뺌"})
+    sl.remove(cfg, db, lib, [new], True, reason="duplicate" if shared else "manual", action="Rev 제외", notes={new: tr("{sid} r{rev} 만 뺌").format(sid=sid, rev=rev)})
     if db.execute("SELECT 1 FROM slides WHERE slide_id = ?", (new,)).fetchone():   # 파일이 열려 있으면 remove 가 건너뛴다
-        raise SystemExit(f"{sid} 의 r{rev} 를 {new} 로 떼어 냈지만 제외하지는 못했습니다. 목록에서 {new} 를 골라 [라이브러리에서 제외]해 주세요.")
-    db.execute("UPDATE removed SET title = ? || title WHERE slide_id = ?", (f"[{sid} r{rev} 만 제외] ", new))   # 제외한 슬라이드 목록에서 어디서 뺀 것인지 보이게
+        raise SystemExit(tr("{sid} 의 r{rev} 를 {new} 로 떼어 냈지만 제외하지는 못했습니다. 목록에서 {new} 를 골라 [라이브러리에서 제외]해 주세요.").format(sid=sid, rev=rev, new=new))
+    db.execute("UPDATE removed SET title = ? || title WHERE slide_id = ?", (tr("[{sid} r{rev} 만 제외] ").format(sid=sid, rev=rev), new))   # 제외한 슬라이드 목록에서 어디서 뺀 것인지 보이게
     db.commit()
     refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return new
 
 
@@ -1422,18 +1423,18 @@ def tidy_revisions(cfg, db, lib, app, tick=None, cancelled=None):
             moved.append((detach_revision(cfg, db, lib, app, sid, rev), sid, rev))
         except (SystemExit, Exception) as e:
             db.rollback()
-            problems.append((f"{sid} r{rev}", "정리하지 못했습니다: " + (str(e) if isinstance(e, SystemExit) else explain(e))))
+            problems.append((f"{sid} r{rev}", tr("정리하지 못했습니다: ") + (str(e) if isinstance(e, SystemExit) else explain(e))))
         if tick:
-            tick(f"Rev 정리: {sid} r{rev}")
+            tick(tr("Rev 정리: {sid} r{rev}").format(sid=sid, rev=rev))
     if moved:
         sl.remove(cfg, db, lib, [new for new, _, _ in moved], True, reason="unused", action="Rev 정리",
-                  notes={new: f"{sid} r{rev} · 쓰는 덱이 없음" for new, sid, rev in moved})
+                  notes={new: tr("{sid} r{rev} · 쓰는 덱이 없음").format(sid=sid, rev=rev) for new, sid, rev in moved})
         for new, sid, rev in moved:   # 제외한 슬라이드 목록에서 어디서 뺀 것인지 보이게
-            db.execute("UPDATE removed SET title = ? || title WHERE slide_id = ?", (f"[{sid} r{rev} 자동 정리] ", new))
+            db.execute("UPDATE removed SET title = ? || title WHERE slide_id = ?", (tr("[{sid} r{rev} 자동 정리] ").format(sid=sid, rev=rev), new))
         db.commit()
     left = [new for new, _, _ in moved if db.execute("SELECT 1 FROM slides WHERE slide_id = ?", (new,)).fetchone()]
     if left:   # 파일이 열려 있으면 remove 가 건너뛴다. 떼어 낸 것이 별개 슬라이드로 남는다
-        problems.append((", ".join(left), "떼어 냈지만 제외하지 못했습니다 (파일이 열려 있음). 목록에서 골라 제외해 주세요"))
+        problems.append((", ".join(left), tr("떼어 냈지만 제외하지 못했습니다 (파일이 열려 있음). 목록에서 골라 제외해 주세요")))
     return len(moved) - len(left), problems
 
 
@@ -1520,7 +1521,7 @@ def copy_with_tags(src, dst, tags):
             if p in z.namelist() and any(t.get("name") == "SLIDE_ID" for t in etree.fromstring(z.read(p)).iterfind("p:tag", NS)):
                 tag_part = p
         if tag_part is None:
-            raise RuntimeError(f"{Path(src).name}: 슬라이드 태그가 없는 파일입니다")
+            raise RuntimeError(tr("{0}: 슬라이드 태그가 없는 파일입니다").format(Path(src).name))
         doc = etree.fromstring(z.read(tag_part))
         have = {t.get("name"): t for t in doc.iterfind("p:tag", NS)}
         for k, v in tags.items():
@@ -1583,18 +1584,18 @@ def merge_slides(cfg, db, target, order):
     info = {r[0]: dict(zip(cols.split(", "), r)) for r in db.execute(
         f"SELECT {cols} FROM slides WHERE slide_id IN ({','.join('?' * len(ids))})", ids)}
     if len(ids) < 2 or target not in ids or set(ids) != set(info):
-        raise SystemExit("합칠 슬라이드를 둘 이상 고르고, 그중 하나를 남길 ID 로 정해 주세요.")
+        raise SystemExit(tr("합칠 슬라이드를 둘 이상 고르고, 그중 하나를 남길 ID 로 정해 주세요."))
     revs = {(r[0], r[1]): r for r in db.execute(
         f"SELECT slide_id, rev, h_full, h_text, first_seen, source_deck, source_index, file, note FROM revisions "
         f"WHERE slide_id IN ({','.join('?' * len(ids))})", ids)}
     if len(order) != len(revs) or set(order) != set(revs):
-        raise SystemExit("그 사이에 대장이 바뀌었습니다. 창을 닫고 다시 해 주세요.")
+        raise SystemExit(tr("그 사이에 대장이 바뀌었습니다. 창을 닫고 다시 해 주세요."))
     edited = sorted({c[0] for c in sl.changed_library(db, lib)} & set(ids))
     if edited:
-        raise SystemExit(f"라이브러리 원본을 고친 뒤 아직 반영하지 않은 슬라이드가 있습니다: {', '.join(edited)}\n먼저 [다시 스캔]해 주세요.")
+        raise SystemExit(tr("라이브러리 원본을 고친 뒤 아직 반영하지 않은 슬라이드가 있습니다: {0}\n먼저 [다시 스캔]해 주세요.").format(', '.join(edited)))
     last_sid, last_rev = order[-1]
     if last_rev != info[last_sid]["current_rev"]:   # 제목·본문·그림을 그대로 이어받을 수 있게
-        raise SystemExit("맨 아래(최신)에는 합치기 전 어느 한 슬라이드의 최신 Rev 를 두어야 합니다.")
+        raise SystemExit(tr("맨 아래(최신)에는 합치기 전 어느 한 슬라이드의 최신 Rev 를 두어야 합니다."))
 
     def old_file(sid, rev):
         return lib / "slides" / f"{sid}.pptx" if rev == info[sid]["current_rev"] else history_file(lib, sid, rev)
@@ -1607,7 +1608,7 @@ def merge_slides(cfg, db, target, order):
     for n, (sid, rev) in enumerate(order, start=1):
         src, dst = old_file(sid, rev), (lib / "slides" / f"{target}.pptx" if n == total else history_file(lib, target, n))
         if src.exists() and sl.is_open(src):
-            raise SystemExit(f"{src.name} 이 PowerPoint 에서 열려 있습니다. 닫고 다시 해 주세요.")
+            raise SystemExit(tr("{0} 이 PowerPoint 에서 열려 있습니다. 닫고 다시 해 주세요.").format(src.name))
         if src.exists() and ((sid, rev) != (target, n) or src != dst):   # ID·번호가 그대로여도 현재본 ↔ 이력의 자리는 바뀔 수 있다
             moves.append((src, dst, {"SLIDE_ID": target, "REV": str(n)} if (sid, rev) != (target, n) else None))
         img, img_dst = old_image(sid, rev), (lib / "thumbs" / f"{target}.png" if n == total else rev_thumb(lib, target, n))
@@ -1647,8 +1648,8 @@ def merge_slides(cfg, db, target, order):
         # 번호를 다시 쓰지 않도록 남겨 둔다. 보관 파일이 없으므로 [제외한 슬라이드…] 목록에는 나오지 않는다
         db.execute("INSERT OR REPLACE INTO removed (slide_id, prefix, seq, title, removed_at, reason) VALUES (?,?,?,?,?,?)",
                    (sid, info[sid]["prefix"], info[sid]["seq"], info[sid]["title"], sdb.now(), "merged"))
-        sdb.log(db, "합치기", slide_id=target, detail=f"{sid} (Rev {info[sid]['current_rev']}) 를 {target} 에 합침")
-    sdb.log(db, "합치기", slide_id=target, detail="Rev 순서: " + " → ".join(f"{sid} r{rev}" for sid, rev in order))
+        sdb.log(db, "합치기", slide_id=target, detail=tr("{sid} (Rev {0}) 를 {target} 에 합침").format(info[sid]['current_rev'], sid=sid, target=target))
+    sdb.log(db, "합치기", slide_id=target, detail=tr("Rev 순서: ") + " → ".join(f"{sid} r{rev}" for sid, rev in order))
 
     # 2) 파일: 먼저 모두 임시 이름으로 빼 두고(태그를 고칠 것은 고친 사본을 만들고), 그다음 제자리에 놓는다
     staged = []   # (임시 파일, 새 자리, 지금 자리, 사본인가)
@@ -1669,7 +1670,7 @@ def merge_slides(cfg, db, target, order):
                 tmp.unlink(missing_ok=True)
             elif tmp.exists():
                 move_wait(tmp, src, 20)
-        raise SystemExit(f"합치지 못했습니다. 라이브러리는 그대로입니다 ({sl.why(e)})")
+        raise SystemExit(tr("합치지 못했습니다. 라이브러리는 그대로입니다 ({0})").format(sl.why(e)))
     for tmp, dst, src, copied in staged:
         if copied:
             src.unlink()
@@ -1681,7 +1682,7 @@ def merge_slides(cfg, db, target, order):
             leftover.unlink()
     db.commit()
     refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return {"target": target, "revs": total, "gone": gone}
 
 
@@ -1694,14 +1695,14 @@ def reorder_revisions(cfg, db, sid, order):
     lib = Path(cfg["library_root"])
     cur = db.execute("SELECT current_rev FROM slides WHERE slide_id = ?", (sid,)).fetchone()
     if not cur:
-        raise SystemExit(f"{sid} 이(가) 라이브러리에 없습니다.")
+        raise SystemExit(tr("{sid} 이(가) 라이브러리에 없습니다.").format(sid=sid))
     cur = cur[0]
     revs = {r[0]: r[1:] for r in db.execute(
         "SELECT rev, h_full, h_text, first_seen, source_deck, source_index, file, note FROM revisions WHERE slide_id = ?", (sid,))}
     if sorted(order) != sorted(revs):
-        raise SystemExit("그 사이에 대장이 바뀌었습니다. 다시 해 주세요.")
+        raise SystemExit(tr("그 사이에 대장이 바뀌었습니다. 다시 해 주세요."))
     if sid in {c[0] for c in sl.changed_library(db, lib)}:
-        raise SystemExit("라이브러리 원본을 고친 뒤 아직 반영하지 않았습니다. 먼저 [다시 스캔]해 주세요.")
+        raise SystemExit(tr("라이브러리 원본을 고친 뒤 아직 반영하지 않았습니다. 먼저 [다시 스캔]해 주세요."))
 
     def old_file(rev):
         return lib / "slides" / f"{sid}.pptx" if rev == cur else history_file(lib, sid, rev)
@@ -1714,7 +1715,7 @@ def reorder_revisions(cfg, db, sid, order):
     for n, rev in enumerate(order, start=1):
         src, dst = old_file(rev), (lib / "slides" / f"{sid}.pptx" if n == total else history_file(lib, sid, n))
         if src.exists() and sl.is_open(src):
-            raise SystemExit(f"{src.name} 이 PowerPoint 에서 열려 있습니다. 닫고 다시 해 주세요.")
+            raise SystemExit(tr("{0} 이 PowerPoint 에서 열려 있습니다. 닫고 다시 해 주세요.").format(src.name))
         if src.exists() and (rev != n or src != dst):
             moves.append((src, dst, {"SLIDE_ID": sid, "REV": str(n)} if rev != n else None))
         img, img_dst = old_image(rev), (lib / "thumbs" / f"{sid}.png" if n == total else rev_thumb(lib, sid, n))
@@ -1739,7 +1740,7 @@ def reorder_revisions(cfg, db, sid, order):
     for h_full, h_text, rev in aliases:
         db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", (h_full, h_text, sid, new_rev[rev]))
     db.execute("UPDATE slides SET current_rev = ? WHERE slide_id = ?", (total, sid))
-    sdb.log(db, "Rev 번호 조정", slide_id=sid, detail="새 순서: " + " → ".join(f"r{rev}" for rev in order))
+    sdb.log(db, "Rev 번호 조정", slide_id=sid, detail=tr("새 순서: ") + " → ".join(f"r{rev}" for rev in order))
 
     staged = []   # (임시 파일, 새 자리, 지금 자리, 사본인가) — 먼저 모두 빼 두고 그다음 제자리에 놓는다
     try:
@@ -1759,7 +1760,7 @@ def reorder_revisions(cfg, db, sid, order):
                 tmp.unlink(missing_ok=True)
             elif tmp.exists():
                 move_wait(tmp, src, 20)
-        raise SystemExit(f"번호를 바꾸지 못했습니다. 라이브러리는 그대로입니다 ({sl.why(e)})")
+        raise SystemExit(tr("번호를 바꾸지 못했습니다. 라이브러리는 그대로입니다 ({0})").format(sl.why(e)))
     for tmp, dst, src, copied in staged:
         if copied:
             src.unlink()
@@ -1780,11 +1781,11 @@ def apply_rev_order(cfg, db, sid, order):
     """
     before = [r for (r,) in db.execute("SELECT rev FROM revisions WHERE slide_id = ? ORDER BY rev", (sid,))]
     if sorted(order) != before:
-        raise SystemExit("Rev 목록이 대장과 다릅니다. 다시 해 주세요.")
+        raise SystemExit(tr("Rev 목록이 대장과 다릅니다. 다시 해 주세요."))
     if list(order) == before:
         return []
     reorder_revisions(cfg, db, sid, list(order))
-    sdb.log(db, "Rev 순서 바꾸기", slide_id=sid, detail="새 순서: " + " → ".join(f"r{r}" for r in order) + f" (최신 r{len(order)})")
+    sdb.log(db, "Rev 순서 바꾸기", slide_id=sid, detail=tr("새 순서: ") + " → ".join(f"r{r}" for r in order) + tr(" (최신 r{0})").format(len(order)))
     db.commit()
     lib = Path(cfg["library_root"])
     app, was_running = ri.start_app()
@@ -1793,7 +1794,7 @@ def apply_rev_order(cfg, db, sid, order):
     finally:
         ri.stop_app(app, was_running)
     refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return problems
 
 
@@ -1810,21 +1811,21 @@ def insert_revision(cfg, db, deck, index, after, progress=None):
     K.mark_copies(rows)
     u = classify(row, K) if row else None
     if not u or u["state"] not in ("충돌", "로컬수정"):
-        raise SystemExit("이 슬라이드는 지금 충돌 상태가 아닙니다. 다시 스캔해 주세요.")
+        raise SystemExit(tr("이 슬라이드는 지금 충돌 상태가 아닙니다. 다시 스캔해 주세요."))
     sid, cur = u["sid"], K.current[u["sid"]]
     if not 0 <= after < cur:
-        raise SystemExit(f"끼워 넣을 자리가 맞지 않습니다 (r0~r{cur - 1} 다음).")
+        raise SystemExit(tr("끼워 넣을 자리가 맞지 않습니다 (r0~r{0} 다음).").format(cur - 1))
     report = resolve(cfg, db, deck, index, "new_rev", progress)
     top = db.execute("SELECT current_rev FROM slides WHERE slide_id = ?", (sid,)).fetchone()[0]
     if top != cur + 1:
-        raise SystemExit("새 Rev 로 올리지 못해 끼워 넣지 않았습니다:\n" + summarize(report))
+        raise SystemExit(tr("새 Rev 로 올리지 못해 끼워 넣지 않았습니다:\n") + summarize(report))
     order = list(range(1, after + 1)) + [top] + list(range(after + 1, cur + 1))
     reorder_revisions(cfg, db, sid, order)
     new = after + 1
     db.execute("UPDATE revisions SET first_seen = ?, note = ? WHERE slide_id = ? AND rev = ?",
                (row["date"].isoformat() if hasattr(row["date"], "isoformat") else str(row["date"]),
-                f"덱에서 수정 · r{after} 다음에 끼워 넣음 (뒤 Rev 는 번호가 밀림)", sid, new))
-    sdb.log(db, "Rev 끼워 넣기", slide_id=sid, deck_path=deck, detail=f"#{index} → r{new} (r{after} 다음). 최신은 r{top}")
+                tr("덱에서 수정 · r{after} 다음에 끼워 넣음 (뒤 Rev 는 번호가 밀림)").format(after=after), sid, new))
+    sdb.log(db, "Rev 끼워 넣기", slide_id=sid, deck_path=deck, detail=tr("#{index} → r{new} (r{after} 다음). 최신은 r{top}").format(index=index, new=new, after=after, top=top))
     db.commit()
     # 방금 적은 덱의 태그는 r{top} 이므로 바로 고쳐 적는다 (안 해도 다음 스캔 때 내용으로 알아보고 고친다)
     lib = Path(cfg["library_root"])
@@ -1835,7 +1836,7 @@ def insert_revision(cfg, db, deck, index, after, progress=None):
         ri.stop_app(app, was_running)
     report["problems"] += problems
     refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return report, new
 
 
@@ -1852,14 +1853,14 @@ def promote_same(cfg, db, deck, index, progress=None):
     K.mark_copies(rows)
     u = classify(row, K) if row else None
     if not u or u["state"] != "최신":
-        raise SystemExit("최신 Rev 가 그대로 들어 있는 슬라이드만 이렇게 올릴 수 있습니다.\n"
-                         "내용을 고친 슬라이드는 [다시 스캔]이 알아서 올리고, 충돌은 현황 탭에서 처리합니다.")
+        raise SystemExit(tr("최신 Rev 가 그대로 들어 있는 슬라이드만 이렇게 올릴 수 있습니다.\n"
+                         "내용을 고친 슬라이드는 [다시 스캔]이 알아서 올리고, 충돌은 현황 탭에서 처리합니다."))
     if not row.get("live") and sl.is_open(Path(deck)):   # 이 PC 의 PowerPoint 에 열린 덱은 열린 문서에서 뽑고 적으므로 닫지 않아도 된다
-        raise SystemExit("덱이 다른 곳에서 열려 있거나 PowerPoint 가 응답하지 않습니다. 잠시 뒤 다시 해 주세요.")
+        raise SystemExit(tr("덱이 다른 곳에서 열려 있거나 PowerPoint 가 응답하지 않습니다. 잠시 뒤 다시 해 주세요."))
     sid = u["sid"]
     if sid in {c[0] for c in sl.changed_library(db, lib)}:
-        raise SystemExit("라이브러리 원본도 고쳐져 있습니다. 먼저 [다시 스캔]해 주세요.")
-    spec = {"sid": sid, "rev": K.current[sid] + 1, "collapse": False, "note": "수동 개정 (서식만 고침)",
+        raise SystemExit(tr("라이브러리 원본도 고쳐져 있습니다. 먼저 [다시 스캔]해 주세요."))
+    spec = {"sid": sid, "rev": K.current[sid] + 1, "collapse": False, "note": tr("수동 개정 (서식만 고침)"),
             "h_full": row["h_full"], "h_text": row["h_text"], "title": row["title"], "text": row["text"], "deck": deck, "index": index,
             "src_deck": deck, "src_index": index, "src_uid": row.get("uid"), "first_seen": datetime.date.today().isoformat()}
     tags = sl.tags_for(cfg, sid, spec["rev"], row["h_full"], row["h_text"])
@@ -1896,7 +1897,7 @@ def apply_returning(cfg, db, items, restore):
         for i in items:
             if not i["archived"]:
                 db.execute("DELETE FROM ignored WHERE slide_id = ?", (i["sid"],))
-                sdb.log(db, "다시 등록 허용", slide_id=i["sid"], detail="완전히 삭제했던 슬라이드. 스캔 때 새 슬라이드로 등록")
+                sdb.log(db, "다시 등록 허용", slide_id=i["sid"], detail=tr("완전히 삭제했던 슬라이드. 스캔 때 새 슬라이드로 등록"))
     else:
         for i in items:
             db.execute("UPDATE removed SET reason = 'manual' WHERE slide_id = ?", (i["sid"],))

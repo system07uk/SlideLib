@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 import make_candidates as mc  # noqa: E402
 import slidelib_db as sdb  # noqa: E402
 from slidelib_scan import scan_deck  # noqa: E402
+from slidelib_i18n import tr  # noqa: E402
 
 TMP = Path(tempfile.gettempdir()) / "slidelib_register"
 
@@ -50,12 +51,12 @@ def make_plan(cfg, xlsx):
             continue   # 최신본이 대상 덱에 없는 계보는 이번 등록 범위가 아니다
         key = (rep["title"], rep["deck"], rep["index"])
         if key not in choice:
-            raise SystemExit(f"엑셀과 현재 덱 상태가 다릅니다 (엑셀에 없는 장표: {key}). 후보 엑셀을 다시 만들어 주세요.")
+            raise SystemExit(tr("엑셀과 현재 덱 상태가 다릅니다 (엑셀에 없는 장표: {key}). 후보 엑셀을 다시 만들어 주세요.").format(key=key))
         if choice[key][0] == "Y":
             picked.append((cl, choice[key][1]))
     decks = {cl[-1]["rep"]["deck"] for cl, _ in picked}
     if len(decks) != 1:
-        raise SystemExit(f"대상 덱이 1개가 아닙니다: {decks}")
+        raise SystemExit(tr("대상 덱이 1개가 아닙니다: {decks}").format(decks=decks))
     deck = decks.pop()
     deck_file = folder / deck
 
@@ -187,7 +188,7 @@ def compact_library(cfg):
             after_total += f.stat().st_size
     finally:
         stop_app(app, was_running)
-    print(f"{len(files)}개 정리: {before_total / 1e6:.1f}MB → {after_total / 1e6:.1f}MB, 그대로 둔 파일 {problems or '없음'}")
+    print(tr("{0}개 정리: {1:.1f}MB → {2:.1f}MB, 그대로 둔 파일 {3}").format(len(files), before_total / 1e6, after_total / 1e6, problems or tr('없음')))
 
 
 def _extract_slide(app, src, index, out, tags=None, thumb=None):
@@ -224,15 +225,15 @@ def verify_tagged(path, before, tag_plan):
     """태그가 계획대로 들어갔고, 슬라이드 수·순서·내용이 태그 기록 전과 같은지 확인한다."""
     after = scan_retry(path)["slides"]
     if len(after) != len(before):
-        return f"슬라이드 수가 달라짐: {len(before)} → {len(after)}"
+        return tr("슬라이드 수가 달라짐: {0} → {1}").format(len(before), len(after))
     for b, a in zip(before, after):
         if (b["h_full"], b["h_text"]) != (a["h_full"], a["h_text"]):
-            return f"{a['index']}번 슬라이드 내용이 달라짐"
+            return tr("{0}번 슬라이드 내용이 달라짐").format(a['index'])
         want = tag_plan.get(a["index"])
         if want is None and a["tags"] != b["tags"]:
-            return f"{a['index']}번: 대상이 아닌 슬라이드의 태그가 바뀜"
+            return tr("{0}번: 대상이 아닌 슬라이드의 태그가 바뀜").format(a['index'])
         if want is not None and any(a["tags"].get(k) != v for k, v in want.items()):
-            return f"{a['index']}번: 태그가 계획과 다름 {a['tags']}"
+            return tr("{0}번: 태그가 계획과 다름 {1}").format(a['index'], a['tags'])
     return None
 
 
@@ -245,13 +246,13 @@ def apply(cfg):
     db = sdb.connect(cfg)
     registered = {r[0] for r in db.execute("SELECT slide_id FROM slides")}
     if not registered <= {it["slide_id"] for it in plan["items"]}:
-        raise SystemExit("대장에 이 계획에 없는 슬라이드가 있습니다. 초기 등록은 빈 라이브러리에서만 실행합니다.")
+        raise SystemExit(tr("대장에 이 계획에 없는 슬라이드가 있습니다. 초기 등록은 빈 라이브러리에서만 실행합니다."))
     resume = bool(registered)   # 태그 기록까지 끝난 뒤 중단된 실행을 이어서 한다
     st = deck_file.stat()
     if not resume and (st.st_mtime, st.st_size) != (plan["deck_mtime"], plan["deck_size"]):
-        raise SystemExit("계획을 만든 뒤 덱이 바뀌었습니다. plan 부터 다시 실행해 주세요.")
+        raise SystemExit(tr("계획을 만든 뒤 덱이 바뀌었습니다. plan 부터 다시 실행해 주세요."))
     if any(deck_file.parent.glob("~$*")):
-        raise SystemExit("대상 폴더의 파일이 PowerPoint 에서 열려 있습니다. 닫고 다시 실행해 주세요.")
+        raise SystemExit(tr("대상 폴더의 파일이 PowerPoint 에서 열려 있습니다. 닫고 다시 실행해 주세요."))
 
     tag_plan = {}
     for it in plan["items"]:
@@ -269,29 +270,29 @@ def apply(cfg):
         if resume:
             err = verify_tagged(deck_file, before, tag_plan)
             if err:
-                raise SystemExit(f"이어서 실행할 수 없습니다: 덱의 태그가 계획과 다릅니다 ({err})")
-            print(f"이어서 실행: 덱 태그 확인됨, 이미 등록된 {len(registered)}건은 건너뜀")
+                raise SystemExit(tr("이어서 실행할 수 없습니다: 덱의 태그가 계획과 다릅니다 ({err})").format(err=err))
+            print(tr("이어서 실행: 덱 태그 확인됨, 이미 등록된 {0}건은 건너뜀").format(len(registered)))
         else:
             backup = lib / "_backup" / time.strftime("%Y%m%d_%H%M%S") / deck_file.name
             backup.parent.mkdir(parents=True)
             shutil.copy2(deck_file, backup)
-            print("백업:", backup)
+            print(tr("백업:"), backup)
 
             trial = TMP / "trial.pptx"
             shutil.copy2(deck_file, trial)
             write_tags(app, trial, tag_plan)
             err = verify_tagged(trial, before, tag_plan)
             if err:
-                raise SystemExit(f"임시 복사본 시험 실패 ({err}). 실제 덱은 수정하지 않았습니다.")
-            print(f"임시 복사본 시험 통과: 태그 {len(tag_plan)}장, 내용 변화 없음")
+                raise SystemExit(tr("임시 복사본 시험 실패 ({err}). 실제 덱은 수정하지 않았습니다.").format(err=err))
+            print(tr("임시 복사본 시험 통과: 태그 {0}장, 내용 변화 없음").format(len(tag_plan)))
 
             write_tags(app, deck_file, tag_plan)
             err = verify_tagged(deck_file, before, tag_plan)
             if err:
                 shutil.copy2(backup, deck_file)
-                raise SystemExit(f"실제 덱 검증 실패 ({err}). 백업으로 되돌렸습니다.")
-            print(f"실제 덱 태그 기록 및 검증 완료: {deck_file.name}")
-            sdb.log(db, "태그 기록", deck_path=plan["deck"], detail=f"{len(tag_plan)}장, 백업 {backup}")
+                raise SystemExit(tr("실제 덱 검증 실패 ({err}). 백업으로 되돌렸습니다.").format(err=err))
+            print(tr("실제 덱 태그 기록 및 검증 완료: {0}").format(deck_file.name))
+            sdb.log(db, "태그 기록", deck_path=plan["deck"], detail=tr("{0}장, 백업 {backup}").format(len(tag_plan), backup=backup))
             db.commit()
 
         work = TMP / "tagged.pptx"
@@ -312,7 +313,7 @@ def apply(cfg):
             for r in it["revs"]:
                 db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)",
                            (sid, r["rev"], r["h_full"], r["h_text"], r["first_seen"], r["deck"], r["index"],
-                            f"slides/{sid}.pptx" if r["rev"] == n else None, "초기 등록"))
+                            f"slides/{sid}.pptx" if r["rev"] == n else None, tr("초기 등록")))
             sdb.log(db, "등록", slide_id=sid, deck_path=plan["deck"], detail=f"Rev {n}")
             db.commit()
             print(f"  {sid:<14} Rev {n}  {it['title'][:40]}")
@@ -320,11 +321,11 @@ def apply(cfg):
         stop_app(app, was_running)
 
     skipped = sdb.rescan_usages(db, cfg)
-    out = lib / "사용처.xlsx"
+    out = lib / tr("사용처.xlsx")
     sdb.export_where_used(db, out)
-    print(f"\n등록 {len(plan['items'])}건 완료. 라이브러리 파일 검증 실패: {problems or '없음'}")
-    print("스캔 건너뜀:", skipped or "없음")
-    print("사용처 엑셀:", out)
+    print(tr("\n등록 {0}건 완료. 라이브러리 파일 검증 실패: {1}").format(len(plan['items']), problems or tr('없음')))
+    print(tr("스캔 건너뜀:"), skipped or tr("없음"))
+    print(tr("사용처 엑셀:"), out)
 
 
 def history(cfg):
@@ -352,7 +353,7 @@ def history(cfg):
                     extract_slide(app, copy, r["index"], out, tags=tags)
                     got = scan_retry(out)["slides"]
                     if len(got) != 1 or got[0]["h_text"] != r["h_text"]:
-                        raise RuntimeError("추출한 내용이 계획과 다름")
+                        raise RuntimeError(tr("추출한 내용이 계획과 다름"))
                     db.execute("UPDATE revisions SET file = ? WHERE slide_id = ? AND rev = ?",
                                (f"slides/_history/{out.name}", sid, r["rev"]))
                     db.commit()
@@ -363,8 +364,8 @@ def history(cfg):
             copy.unlink(missing_ok=True)
     finally:
         stop_app(app, was_running)
-    sdb.export_where_used(db, lib / "사용처.xlsx")
-    print(f"\n이전 Rev 보관 {done}건, 실패 {problems or '없음'}")
+    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
+    print(tr("\n이전 Rev 보관 {done}건, 실패 {0}").format(problems or tr('없음'), done=done))
 
 
 if __name__ == "__main__":
@@ -373,12 +374,11 @@ if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "plan":
         p = make_plan(cfg, sys.argv[2])
-        print(f"대상 덱: {p['deck']}")
+        print(tr("대상 덱: {0}").format(p['deck']))
         for it in p["items"]:
             idx = ",".join(str(t["index"]) for t in it["target"])
             print(f"  {it['slide_id']:<14} Rev {len(it['revs'])}  #{idx:<6} {it['title'][:44]}")
-        print(f"\n등록 {len(p['items'])}건, 태그 기록 {sum(len(it['target']) for it in p['items'])}장, "
-              f"이전 Rev {sum(len(it['revs']) - 1 for it in p['items'])}건")
+        print(tr("\n등록 {0}건, 태그 기록 {1}장, 이전 Rev {2}건").format(len(p['items']), sum(len(it['target']) for it in p['items']), sum(len(it['revs']) - 1 for it in p['items'])))
     elif cmd == "apply":
         apply(cfg)
     elif cmd == "history":

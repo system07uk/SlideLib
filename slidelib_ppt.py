@@ -20,6 +20,7 @@ from lxml import etree
 import slidelib as sl
 import slidelib_db as sdb
 from slidelib_scan import NS
+from slidelib_i18n import tr
 
 PP_SELECTION_SLIDES = 1
 EMU_PER_POINT = 12700
@@ -34,7 +35,7 @@ def attach():
     except pythoncom.com_error:
         # PowerPoint 는 한 번 다른 창으로 넘어간 뒤에야 찾을 수 있게 등록된다. 창이 화면에 떠 있으면 실행 중인 것이므로 그대로 붙는다
         if not has_window():
-            raise RuntimeError("PowerPoint 가 실행 중이 아닙니다. 덱을 PowerPoint 에서 먼저 열어 주세요.")
+            raise RuntimeError(tr("PowerPoint 가 실행 중이 아닙니다. 덱을 PowerPoint 에서 먼저 열어 주세요."))
         return win32com.client.dynamic.Dispatch("PowerPoint.Application")
 
 
@@ -90,7 +91,7 @@ def write_live_tags(app, pres, tags, uids):
     앞뒤로 실행 취소 묶음을 끊어, 사용자가 Ctrl+Z 를 누를 때 태그 기록이 편집과 한 덩어리로 되돌아가지 않게 한다.
     """
     if pres.ReadOnly:
-        raise RuntimeError("읽기 전용으로 열려 있습니다")
+        raise RuntimeError(tr("읽기 전용으로 열려 있습니다"))
     app.StartNewUndoEntry()
     count, n = pres.Slides.Count, 0
     try:
@@ -117,11 +118,11 @@ def delete_live(pres, uids):
     """열린 문서에서 장을 지운다. uids: 지울 장의 고유 번호. 하나라도 찾을 수 없으면(그 사이 덱이 바뀜) 아무것도 지우지 않고 오류.
     앞뒤로 실행 취소 묶음을 끊어, Ctrl+Z 한 번에 지운 장이 모두 돌아오게 한다."""
     if pres.ReadOnly:
-        raise RuntimeError("읽기 전용으로 열려 있습니다")
+        raise RuntimeError(tr("읽기 전용으로 열려 있습니다"))
     try:
         targets = [pres.Slides.FindBySlideID(u) for u in uids]
     except pythoncom.com_error:
-        raise RuntimeError("그 사이에 덱이 바뀌었습니다. [다시 스캔] 후 다시 해 주세요")
+        raise RuntimeError(tr("그 사이에 덱이 바뀌었습니다. [다시 스캔] 후 다시 해 주세요"))
     app = pres.Application
     app.StartNewUndoEntry()
     try:
@@ -145,7 +146,7 @@ def has_window():
 
 
 def busy(e):
-    return f"PowerPoint 가 지금 응답하지 않습니다. 대화 상자가 떠 있으면 닫은 뒤 다시 해 주세요.\n({sl.why(e)})"
+    return tr("PowerPoint 가 지금 응답하지 않습니다. 대화 상자가 떠 있으면 닫은 뒤 다시 해 주세요.\n({0})").format(sl.why(e))
 
 
 def in_protected_view(app):
@@ -188,15 +189,15 @@ def target(app, insert=False):
         pres = win.Presentation
     except pythoncom.com_error:
         if in_protected_view(app):
-            raise RuntimeError("PowerPoint 의 맨 앞 창이 제한된 보기입니다. 그 창에서 [편집 사용]을 누르거나 창을 닫은 뒤 다시 해 주세요.")
+            raise RuntimeError(tr("PowerPoint 의 맨 앞 창이 제한된 보기입니다. 그 창에서 [편집 사용]을 누르거나 창을 닫은 뒤 다시 해 주세요."))
         if app.Presentations.Count == 0:
-            raise RuntimeError("PowerPoint 에 열려 있는 덱이 없습니다. 덱을 먼저 열어 주세요.")
-        raise RuntimeError("PowerPoint 에서 덱의 창을 찾지 못했습니다. 덱의 창을 한 번 클릭한 뒤 다시 해 주세요.")
+            raise RuntimeError(tr("PowerPoint 에 열려 있는 덱이 없습니다. 덱을 먼저 열어 주세요."))
+        raise RuntimeError(tr("PowerPoint 에서 덱의 창을 찾지 못했습니다. 덱의 창을 한 번 클릭한 뒤 다시 해 주세요."))
     if insert:
         if app.SlideShowWindows.Count:
-            raise RuntimeError("슬라이드 쇼가 진행 중입니다. 쇼를 끝낸 뒤 다시 해 주세요.")
+            raise RuntimeError(tr("슬라이드 쇼가 진행 중입니다. 쇼를 끝낸 뒤 다시 해 주세요."))
         if is_library_original(pres):
-            raise RuntimeError(f"지금 보고 있는 것은 라이브러리 원본({pres.Name})입니다. 넣을 덱의 창을 한 번 클릭한 뒤 다시 해 주세요.")
+            raise RuntimeError(tr("지금 보고 있는 것은 라이브러리 원본({0})입니다. 넣을 덱의 창을 한 번 클릭한 뒤 다시 해 주세요.").format(pres.Name))
     return pres, win, picked_slides(win)
 
 
@@ -229,7 +230,7 @@ def where():
     except RuntimeError as e:
         return {"problem": str(e)}
     except pythoncom.com_error:
-        return {"problem": "PowerPoint 가 지금 응답하지 않습니다."}
+        return {"problem": tr("PowerPoint 가 지금 응답하지 않습니다.")}
 
 
 def insert(cfg, ids):
@@ -241,7 +242,7 @@ def insert(cfg, ids):
     files = {sid: lib / "slides" / f"{sid}.pptx" for sid in ids}
     missing = [sid for sid, f in files.items() if not f.exists()]
     if missing:
-        raise RuntimeError("라이브러리 파일이 없습니다: " + ", ".join(missing))
+        raise RuntimeError(tr("라이브러리 파일이 없습니다: ") + ", ".join(missing))
     app = attach()
     done = 0
     try:
@@ -255,7 +256,7 @@ def insert(cfg, ids):
         app.StartNewUndoEntry()   # Ctrl+Z 한 번에 이번에 넣은 것만 되돌아가게 끊는다
         for sid in ids:
             if pres.Slides.InsertFromFile(str(files[sid]), after + done, 1, 1) != 1:
-                raise RuntimeError(f"{sid} 를 넣지 못했습니다.")
+                raise RuntimeError(tr("{sid} 를 넣지 못했습니다.").format(sid=sid))
             done += 1
             new = pres.Slides(after + done)
             if new.Tags.Item("SLIDE_ID") != sid and sid in cur:   # 라이브러리 파일에 태그가 없던 경우
@@ -272,7 +273,7 @@ def insert(cfg, ids):
             pass
         return {"deck": name, "after": after, "count": done, "total": pres.Slides.Count, "fitted": fitted}
     except (pythoncom.com_error, RuntimeError) as e:
-        note = f"\n{done}장은 이미 들어갔습니다. PowerPoint 에서 확인해 주세요." if done else ""
+        note = tr("\n{done}장은 이미 들어갔습니다. PowerPoint 에서 확인해 주세요.").format(done=done) if done else ""
         raise RuntimeError((str(e) if isinstance(e, RuntimeError) else busy(e)) + note)
 
 
@@ -284,7 +285,7 @@ def insert_from_deck(cfg, deck, indexes):
     """
     src = Path(deck)
     if not src.exists():
-        raise RuntimeError(f"덱 파일이 없습니다: {deck}")
+        raise RuntimeError(tr("덱 파일이 없습니다: {deck}").format(deck=deck))
     tmp_dir = Path(tempfile.gettempdir()) / "slidelib_register" / "copy_src"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     tmp = tmp_dir / ("src_" + hashlib.sha1(str(src).lower().encode("utf-8")).hexdigest()[:10] + src.suffix)
@@ -292,7 +293,7 @@ def insert_from_deck(cfg, deck, indexes):
     total_src = len(sl.scan_deck(tmp)["slides"])
     bad = [i for i in indexes if not 1 <= i <= total_src]
     if bad:
-        raise RuntimeError(f"덱에 없는 번호입니다: {bad} (덱은 {total_src}장). [다시 스캔] 뒤에 다시 해 주세요.")
+        raise RuntimeError(tr("덱에 없는 번호입니다: {bad} (덱은 {total_src}장). [다시 스캔] 뒤에 다시 해 주세요.").format(bad=bad, total_src=total_src))
     app = attach()
     done = 0
     try:
@@ -304,13 +305,13 @@ def insert_from_deck(cfg, deck, indexes):
         app.StartNewUndoEntry()   # Ctrl+Z 한 번에 이번에 넣은 것만 되돌아가게 끊는다
         for i in indexes:
             if pres.Slides.InsertFromFile(str(tmp), after + done, i, i) != 1:
-                raise RuntimeError(f"#{i} 를 넣지 못했습니다.")
+                raise RuntimeError(tr("#{i} 를 넣지 못했습니다.").format(i=i))
             done += 1
             new = pres.Slides(after + done)
             sid = new.Tags.Item("SLIDE_ID")
             if fit and sid:   # 크기가 다른 덱: 이 덱에서의 해시는 저장된 뒤에야 알 수 있다. 다음 스캔 때 적는다
                 new.Tags.Add("CONTENT_HASH", sl.HASH_PENDING)
-            sdb.log(db, "열린 덱에 넣기", slide_id=sid or "", deck_path=name, detail=f"#{after + done} ← {src.name} #{i} (덱에 든 모습 그대로)")
+            sdb.log(db, "열린 덱에 넣기", slide_id=sid or "", deck_path=name, detail=tr("#{0} ← {1} #{i} (덱에 든 모습 그대로)").format(after + done, src.name, i=i))
         db.commit()
         try:
             win.View.GotoSlide(after + done)
@@ -318,7 +319,7 @@ def insert_from_deck(cfg, deck, indexes):
             pass
         return {"deck": name, "after": after, "count": done, "total": pres.Slides.Count, "fitted": [f"#{i}" for i in indexes] if fit else []}
     except (pythoncom.com_error, RuntimeError) as e:
-        note = f"\n{done}장은 이미 들어갔습니다. PowerPoint 에서 확인해 주세요." if done else ""
+        note = tr("\n{done}장은 이미 들어갔습니다. PowerPoint 에서 확인해 주세요.").format(done=done) if done else ""
         raise RuntimeError((str(e) if isinstance(e, RuntimeError) else busy(e)) + note)
     finally:
         tmp.unlink(missing_ok=True)
@@ -343,7 +344,7 @@ def selection():
     try:
         pres, win, picked = target(app)
         if not picked:
-            raise RuntimeError("PowerPoint 에서 슬라이드를 먼저 골라 주세요.")
+            raise RuntimeError(tr("PowerPoint 에서 슬라이드를 먼저 골라 주세요."))
         return {"deck": pres.Name, "path": pres.FullName, "count": pres.Slides.Count,
                 "slides": [{"index": s.SlideIndex, "sid": s.Tags.Item("SLIDE_ID"), "rev": s.Tags.Item("REV"), "title": slide_title(s)}
                            for s in picked]}

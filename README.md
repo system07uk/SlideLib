@@ -17,6 +17,7 @@ It is for people who maintain dozens of decks and keep reusing and editing the s
 - **Similar slides and search by meaning.** Finds slides with similar text, or slides that were used together, even when the wording differs.
 - **Works with open PowerPoint.** Insert a library slide into the deck you are editing, find the slide you are looking at, and scan decks without closing them.
 - **Light and dark mode.** Follows the Windows setting, or choose one.
+- **English and Korean.** The interface follows the Windows display language; switch any time under `⋯` → `Language · 언어`.
 
 | A deck, slide by slide | Before replacing |
 |---|---|
@@ -32,7 +33,7 @@ Get `SlideLib.exe` from the [Releases](https://github.com/system07uk/SlideLib/re
 
 - Requires **Windows** and **desktop PowerPoint** (PowerPoint is used to extract slides, replace them, and render thumbnails).
 - The exe is not code-signed, so Windows SmartScreen may warn on first run ("More info" → "Run anyway").
-- **The user interface and messages are in Korean.** There is no English UI yet.
+- **The interface is available in English and Korean.** It starts in the Windows display language. To change it, use `⋯` → `Language · 언어` in the main window, or the button at the bottom left of the setup wizard; the program restarts in the new language.
 - Slide content never leaves your PC. The only network access is a one-time download of a small embedding model (about 120 MB, from Hugging Face) when you press the "get model" button; the program works without it.
 - It is a personal tool. Try it on copies before using it on decks that matter.
 
@@ -60,6 +61,7 @@ PowerPoint 덱 여러 개에 흩어진 슬라이드를 한 곳에 모아, 어느
 - **열린 덱에 넣기**: PowerPoint 에 열려 있는 덱에 라이브러리의 슬라이드를 바로 넣습니다
 - **한눈에 보이는 상태**: 목록의 칸마다 번호 옆에 상태를 적습니다. 폴더·파일을 고르면 그곳에 든 것이 최신인지 구버전인지와 그 Rev 를 쓰는 곳의 수, 그 밖의 보기에서는 Rev 의 수와 아직 쓰이고 있는 옛 Rev (`구버전 R01 3개`)
 - **밝은 화면 · 어두운 화면**: Windows 설정을 따르거나 [⋯] → 화면 색 에서 고릅니다
+- **한국어 · English**: Windows 의 표시 언어를 따르고, [⋯] → `Language · 언어` 에서 바꿉니다 (첫 실행 마법사에서는 왼쪽 아래 단추). 바꾸면 프로그램이 다시 시작합니다
 
 ## 받아서 쓰기
 
@@ -67,7 +69,7 @@ PowerPoint 덱 여러 개에 흩어진 슬라이드를 한 곳에 모아, 어느
 
 - Windows 와 데스크톱 PowerPoint 가 필요합니다 (슬라이드 추출·교체·썸네일에 PowerPoint 를 씁니다)
 - 서명하지 않은 exe 라서 처음 실행할 때 Windows 가 경고할 수 있습니다 ("추가 정보" → "실행")
-- 설정은 exe 옆의 `slidelib_config.json` 에 적힙니다. exe 를 둘 폴더를 하나 정해 두고 쓰세요
+- 설정은 exe 옆의 `slidelib_config.json` 에 적힙니다 (고른 언어는 `slidelib_ui.json`). exe 를 둘 폴더를 하나 정해 두고 쓰세요
 
 ## 코드로 실행하기
 
@@ -88,7 +90,7 @@ exe 하나로 묶으려면 `SlideLib exe 만들기.bat` 을 실행합니다 (`di
 
 | 무엇 | 어디 |
 |---|---|
-| 설정 | 코드(또는 exe) 옆의 `slidelib_config.json` |
+| 설정 | 코드(또는 exe) 옆의 `slidelib_config.json`, 고른 언어는 `slidelib_ui.json` |
 | 슬라이드 원본·썸네일·대장 | 마법사에서 고른 라이브러리 폴더 (`slides`, `thumbs`, `_index`) |
 | 임베딩 모델 (선택) | `%LOCALAPPDATA%\SlideLib\models` |
 
@@ -97,7 +99,7 @@ exe 하나로 묶으려면 `SlideLib exe 만들기.bat` 을 실행합니다 (`di
 ## 알아 둘 것
 
 - 덱 파일에 슬라이드 태그(ID, Rev, 내용 해시)를 적습니다. 교체·태그 기록 전에 덱을 라이브러리의 `_backup` 에 복사해 둡니다
-- 화면과 메시지는 한국어입니다
+- 화면과 메시지는 한국어와 영어 두 가지입니다. 문구는 코드에 한국어로 적혀 있고 영어는 `slidelib_i18n_en.py` 에 있습니다. 대장에 적는 값(상태·작업 이름 등)은 언어와 상관없이 같아서, 언어를 바꿔도 같은 라이브러리를 그대로 씁니다. 다만 개정 메모처럼 그때그때 적히는 글은 적을 때의 언어로 남습니다
 - 슬라이드가 많으면 메모리를 꽤 씁니다 (썸네일을 목록에 올려 두기 때문에 2,600장에 약 1.5GB)
 - 개인이 쓰려고 만든 도구입니다. 중요한 덱에 쓰기 전에 사본으로 먼저 시험해 보세요
 

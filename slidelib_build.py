@@ -7,6 +7,7 @@ import register_initial as ri
 import slidelib as sl
 import slidelib_ppt as sp
 from slidelib_scan import scan_deck
+from slidelib_i18n import tr
 
 PP_SAVE_AS_PPTX = 24
 
@@ -21,11 +22,11 @@ def build_deck(cfg, slide_ids, template, out, progress=None):
     template, out = Path(template), Path(out)
     missing = [sid for sid in slide_ids if not (lib / "slides" / f"{sid}.pptx").exists()]
     if missing:
-        raise RuntimeError(f"라이브러리 파일이 없습니다: {missing}")
+        raise RuntimeError(tr("라이브러리 파일이 없습니다: {missing}").format(missing=missing))
     if not slide_ids:
-        raise RuntimeError("구성안에 슬라이드가 없습니다.")
+        raise RuntimeError(tr("구성안에 슬라이드가 없습니다."))
     if any(q.name in ("~$" + out.name, "~$" + out.name[2:]) for q in out.parent.glob("~$*")):
-        raise RuntimeError("출력 파일이 PowerPoint 에서 열려 있습니다. 닫고 다시 실행해 주세요.")
+        raise RuntimeError(tr("출력 파일이 PowerPoint 에서 열려 있습니다. 닫고 다시 실행해 주세요."))
 
     ri.TMP.mkdir(parents=True, exist_ok=True)
     base = ri.TMP / ("build_base" + template.suffix)
@@ -56,7 +57,7 @@ def build_deck(cfg, slide_ids, template, out, progress=None):
 
     got = [s["tags"].get("SLIDE_ID") for s in ri.scan_retry(out)["slides"]]
     if got != list(slide_ids):
-        raise RuntimeError(f"만든 덱의 슬라이드 구성이 구성안과 다릅니다: {got}")
+        raise RuntimeError(tr("만든 덱의 슬라이드 구성이 구성안과 다릅니다: {got}").format(got=got))
     return out
 
 
