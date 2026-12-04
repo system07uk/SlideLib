@@ -205,7 +205,7 @@ def list_backups(db, lib):
         at = datetime.datetime.strptime(m.group(1), "%Y%m%d_%H%M%S")
         did = collections.Counter(a for (a,) in db.execute("SELECT action FROM log WHERE deck_path = ? AND detail LIKE ?", (deck, f"%{folder.name}%")))
         ids = [s for (s,) in db.execute("SELECT DISTINCT slide_id FROM log WHERE deck_path = ? AND detail LIKE ? AND slide_id != ''", (deck, f"%{folder.name}%"))]
-        what = ", ".join(tr("{a} {n}건").format(a=a, n=n) if n > 1 else a for a, n in did.items()) + (f" ({', '.join(ids[:4])}{' …' if len(ids) > 4 else ''})" if ids else "")
+        what = ", ".join(tr("{a} {n}건").format(a=tr(a), n=n) if n > 1 else tr(a) for a, n in did.items()) + (f" ({', '.join(ids[:4])}{' …' if len(ids) > 4 else ''})" if ids else "")
         edited = Path(deck).exists() and Path(deck).stat().st_mtime > at.timestamp() + 180
         out.append({"deck": deck, "file": f, "at": at, "what": what or tr("덱 수정"), "edited": edited, "gone": not Path(deck).exists()})
     return sorted(out, key=lambda b: b["at"], reverse=True)

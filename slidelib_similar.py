@@ -51,14 +51,15 @@ SAME_TITLED, SAME_ANY = 0.5, 0.9
 NEXT_WEIGHTS = (0.4, 0.3, 0.2, 0.1)
 
 # 역할: 덱의 이야기에서 그 장이 맡는 자리 (이야기의 차례대로). (이름, 화면에 보이는 이름, 제목에 이 말이 있으면 그 역할로 제안)
+# 영어 낱말은 낱말 단위로 본다 (\b): 'plan' 이 'explanation' 에 걸리지 않게
 ROLES = [
-    ("현황", "현황·배경", r"현황|배경|개요|as-is|실적|현재|취지|목적|소개|경과"),
-    ("문제점", "문제점", r"문제|이슈|한계|원인|리스크|위험|애로|issue|pain"),
-    ("대안", "대안·방안", r"방안|대안|개선|해결|대응|제안|전략|방향|to-be|구축|도입"),
-    ("계획", "계획·일정", r"일정|계획|로드맵|마일스톤|스케줄|향후|schedule|roadmap|단계별"),
-    ("효과", "효과", r"효과|성과|roi|절감|기대|이점|장점"),
-    ("결론", "결론·요청", r"결론|요약|요청|의사결정|건의|맺음|summary|시사점|종합"),
-    ("참고", "참고·부록", r"부록|별첨|참고|용어|appendix|faq|첨부"),
+    ("현황", "현황·배경", r"현황|배경|개요|as-is|실적|현재|취지|목적|소개|경과|\b(overview|background|introduction|context|at a glance|where we are)\b"),
+    ("문제점", "문제점", r"문제|이슈|한계|원인|리스크|위험|애로|issue|pain|\b(problems?|challenges?|risks?|root causes?)\b"),
+    ("대안", "대안·방안", r"방안|대안|개선|해결|대응|제안|전략|방향|to-be|구축|도입|\b(solutions?|proposals?|approach|strategy|options|improvements?|recommendations?)\b"),
+    ("계획", "계획·일정", r"일정|계획|로드맵|마일스톤|스케줄|향후|schedule|roadmap|단계별|\b(plans?|timeline|milestones?|next steps|rollout|phases?)\b"),
+    ("효과", "효과", r"효과|성과|roi|절감|기대|이점|장점|\b(benefits?|impact|results?|outcomes?|savings?)\b"),
+    ("결론", "결론·요청", r"결론|요약|요청|의사결정|건의|맺음|summary|시사점|종합|\b(conclusions?|takeaways?|decisions?|wrap-up|key messages?)\b"),
+    ("참고", "참고·부록", r"부록|별첨|참고|용어|appendix|faq|첨부|\b(references?|glossary|backup)\b"),
 ]
 ROLES = [(name, tr(label), words) for name, label, words in ROLES]   # 보이는 이름은 지금 언어로 (이름 자체는 대장에 적는 값이라 그대로)
 ROLE_LABEL = {name: label for name, label, _ in ROLES}

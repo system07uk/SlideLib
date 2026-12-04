@@ -1201,7 +1201,7 @@ EN = {
     '계보 보기…':
         'View lineage…',
     '이 덱에 든 r{here} 를 최신으로 올리기':
-        'Raise r{here} in this deck to Latest',
+        'Make r{here} in this deck the latest',
     '★ 즐겨찾기에서 빼기':
         '★ Remove from Favorites',
     '★ 즐겨찾기에 추가':
