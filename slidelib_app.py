@@ -536,6 +536,7 @@ class Main(QMainWindow):
         sy.use_rules(self.cfg)   # 업무 규칙(분류, 표지·목차, 덱의 날짜)은 설정 파일에서 읽는다
         self.lib = Path(self.cfg["library_root"])
         self.db = sdb.connect(self.cfg)
+        slidelib.recover_moves(self.db, self.lib)   # 지난번에 파일을 옮기다 꺼졌으면 마무리한다
         self.settings_path = self.lib / "_index" / "app_settings.json"
         self.settings = json.loads(self.settings_path.read_text(encoding="utf-8")) if self.settings_path.exists() else {}
         self.theme = self.settings.get("theme") if self.settings.get("theme") in ("light", "dark") else "auto"   # 화면 색: ⋯ 메뉴에서 고른다
@@ -2515,6 +2516,8 @@ class Main(QMainWindow):
                 self.recipe.takeItem(i)
         self.reload()
         self.renumber()
+        if any(sid in self.slides for sid in ids):   # 파일이 열려 있는 등으로 빼지 못한 것이 있다
+            return QMessageBox.warning(self, tr("라이브러리에서 제외"), result.strip())
         self.statusBar().showMessage(result.strip().splitlines()[-1], 8000)
 
     def open_removed(self):

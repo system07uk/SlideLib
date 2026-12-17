@@ -10,7 +10,7 @@ It is for people who maintain dozens of decks and keep reusing and editing the s
 
 ## What it does
 
-- **Scan = register.** Point it at your presentation folders. Every slide gets an ID and a revision number, and a hidden tag is written into the slide so it can still be recognised after it is edited or copied.
+- **Scan = register.** Point it at your presentation folders. Content slides get an ID and a revision number (covers, tables of contents, section dividers, blank and video/audio slides are skipped). In the folders you mark as updatable, a hidden tag is written into the decks so a slide can still be recognised after it is edited or copied; decks elsewhere are only read.
 - **Where is it used.** For each slide: which decks contain it, at which position, and whether that copy is the latest revision, an older one, edited in the deck, or in conflict.
 - **Replace with the latest.** Swap outdated slides in your working decks, after a side-by-side comparison. Decks are backed up first and a replacement can be undone.
 - **Deck builder.** Pick slides from the library to assemble a new deck. It suggests what to add next, based on how slides were used together in past decks.
@@ -98,7 +98,8 @@ exe 하나로 묶으려면 `SlideLib exe 만들기.bat` 을 실행합니다 (`di
 
 ## 알아 둘 것
 
-- 덱 파일에 슬라이드 태그(ID, Rev, 내용 해시)를 적습니다. 교체·태그 기록 전에 덱을 라이브러리의 `_backup` 에 복사해 둡니다
+- 교체 대상으로 정한 폴더의 덱에는 슬라이드 태그(ID, Rev, 내용 해시)를 적습니다. 그 밖의 덱은 읽기만 합니다. 교체·태그 기록 전에 덱을 라이브러리의 `_backup` 에 복사해 두며, 최근 7일의 백업은 용량 한도를 넘어도 지우지 않습니다
+- 라이브러리 파일을 옮기다 프로그램이 꺼지면 다음에 켤 때 되돌립니다. 제자리를 알 수 없는 파일은 지우지 않고 라이브러리의 `_recovered` 폴더에 둡니다
 - 화면과 메시지는 한국어와 영어 두 가지입니다. 문구는 코드에 한국어로 적혀 있고 영어는 `slidelib_i18n_en.py` 에 있습니다. 대장에 적는 값(상태·작업 이름 등)은 언어와 상관없이 같아서, 언어를 바꿔도 같은 라이브러리를 그대로 씁니다. 다만 개정 메모처럼 그때그때 적히는 글은 적을 때의 언어로 남습니다
 - 슬라이드가 많으면 메모리를 꽤 씁니다 (썸네일을 목록에 올려 두기 때문에 2,600장에 약 1.5GB)
 - 개인이 쓰려고 만든 도구입니다. 중요한 덱에 쓰기 전에 사본으로 먼저 시험해 보세요

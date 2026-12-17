@@ -79,6 +79,11 @@ def make_plan(cfg, xlsx):
 
 # ---------- PowerPoint ----------
 
+def sl_put(src, dst):
+    import slidelib   # slidelib 이 이 모듈을 쓰므로 여기서 부른다
+    slidelib.put_file(src, dst)
+
+
 def start_app():
     pythoncom.CoInitialize()
     try:
@@ -183,7 +188,7 @@ def compact_library(cfg):
             if len(got) != 1 or (got[0]["h_full"], got[0]["h_text"], got[0]["tags"]) != (ref["h_full"], ref["h_text"], ref["tags"]):
                 problems.append(f.name)   # 원래 파일을 그대로 둔다
                 continue
-            shutil.copy2(tmp, f)
+            sl_put(tmp, f)
             before_total += size
             after_total += f.stat().st_size
     finally:
@@ -289,7 +294,7 @@ def apply(cfg):
             write_tags(app, deck_file, tag_plan)
             err = verify_tagged(deck_file, before, tag_plan)
             if err:
-                shutil.copy2(backup, deck_file)
+                sl_put(backup, deck_file)
                 raise SystemExit(tr("실제 덱 검증 실패 ({err}). 백업으로 되돌렸습니다.").format(err=err))
             print(tr("실제 덱 태그 기록 및 검증 완료: {0}").format(deck_file.name))
             sdb.log(db, "태그 기록", deck_path=plan["deck"], detail=tr("{0}장, 백업 {backup}").format(len(tag_plan), backup=backup))

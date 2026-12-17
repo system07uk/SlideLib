@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS rev_alias (h_full TEXT, h_text TEXT, slide_id TEXT, r
 CREATE TABLE IF NOT EXISTS stale_tags (deck_path TEXT, slide_id TEXT, tag_rev INTEGER, tag_hash TEXT, h_full TEXT,
     PRIMARY KEY (deck_path, slide_id, tag_rev, tag_hash));
 CREATE TABLE IF NOT EXISTS unread_usages (deck_path TEXT, slide_id TEXT, rev INTEGER, PRIMARY KEY (deck_path, slide_id, rev));
+CREATE TABLE IF NOT EXISTS moves_done (token TEXT PRIMARY KEY, how TEXT);
 CREATE TABLE IF NOT EXISTS lib_cache (slide_id TEXT PRIMARY KEY, mtime REAL, size INTEGER, h_full TEXT, h_text TEXT);
 CREATE TABLE IF NOT EXISTS deck_cache (path TEXT PRIMARY KEY, mtime REAL, size INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS log (at TEXT, action TEXT, slide_id TEXT, deck_path TEXT, detail TEXT);
@@ -126,7 +127,25 @@ def load_config():
 
 
 def save_config(cfg):
-    config_path().write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    """설정을 적는다. 옆에 다 쓴 뒤 바꿔 끼운다: 쓰다가 끊겨 설정이 비면 다음에 켤 때 첫 실행 마법사가 뜬다."""
+    path = config_path()
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        replace_wait(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def replace_wait(src, dst, tries=10):
+    """src 를 dst 자리에 바꿔 끼운다. OneDrive 가 잠깐 잡고 있으면 조금 기다린다."""
+    for left in range(tries, 0, -1):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if left == 1:
+                raise
+            time.sleep(0.3)
 
 
 # ---------- 같은 라이브러리를 쓰는 SlideLib 이 둘 켜졌는지 ----------
@@ -284,6 +303,8 @@ def rescan_usages(db, cfg):
 
 
 def export_where_used(db, out):
+    """사용처 엑셀을 쓴다. 반환: 썼는가. 엑셀에서 열어 두었거나 쓸 수 없으면 False (있던 파일은 그대로 두고 오류를 내지 않는다.
+    이것 때문에 이미 끝난 일의 결과가 사라지거나 다음 일이 멈추면 안 된다)."""
     wb = Workbook()
     head, bold = PatternFill("solid", fgColor="DDDDDD"), Font(bold=True)
 
@@ -322,4 +343,15 @@ def export_where_used(db, out):
     sheet(ws, ["ID", "Rev", tr("처음 나온 날짜"), tr("출처 덱"), tr("번호"), tr("보관 파일")],
           db.execute("SELECT slide_id, rev, first_seen, short(source_deck), source_index, file FROM revisions ORDER BY slide_id, rev"),
           [14, 6, 14, 70, 6, 34])
-    wb.save(out)
+    tmp = Path(out).with_name(f"~{Path(out).stem}.tmp")
+    try:
+        wb.save(tmp)
+        replace_wait(tmp, out)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass

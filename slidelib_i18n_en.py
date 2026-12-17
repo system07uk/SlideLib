@@ -2644,4 +2644,20 @@ EN = {
         'Background',
     '효과':
         'Benefits',
+    '  {sid}: 파일을 옮기지 못해 건너뜀 ({0})':
+        '  {sid}: skipped, its files could not be moved ({0})',
+    '사용처 엑셀이 다른 프로그램에서 열려 있어 갱신하지 못했습니다. 닫은 뒤 다시 스캔하면 맞춰집니다':
+        'The where-used Excel file is open in another program, so it was not updated. Close it and rescan to update it',
+    '읽는 사이에 없어짐':
+        'disappeared while reading',
+    '합치지 못했습니다 ({0}). {1}':
+        'Could not merge ({0}). {1}',
+    '번호를 바꾸지 못했습니다 ({0}). {1}':
+        'Could not renumber the Revs ({0}). {1}',
+    '다른 프로그램이 잡고 있어 제자리로 돌려놓지 못한 파일이 있습니다. 그 프로그램을 닫고 SlideLib 을 다시 켜면 돌려놓습니다':
+        'Some files are held by another program and could not be put back. Close that program and restart SlideLib to put them back',
+    '앞서 하던 일이 끝나지 않았거나 제자리로 돌려놓지 못한 파일이 있어 지금은 할 수 없습니다. 라이브러리의 파일을 열어 둔 프로그램을 닫고 잠시 뒤 다시 해 주세요':
+        'Not possible right now: an earlier operation has not finished, or some of its files have not been put back. Close any program that has library files open and try again in a moment',
+    '복구':
+        'Recover',
 }

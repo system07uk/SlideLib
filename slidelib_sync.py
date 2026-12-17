@@ -227,7 +227,12 @@ def load_rows(cfg, db):
             if p.name.startswith("~$") or key in seen:   # 스캔 폴더가 서로 겹쳐도 한 번만 읽는다
                 continue
             seen.add(key)
-            path, st = str(p), p.stat()
+            path = str(p)
+            try:
+                st = p.stat()
+            except OSError:   # 목록을 만드는 사이에 옮기거나 지웠다
+                skipped.append((sdb.short(cfg, path), tr("읽는 사이에 없어짐"), path))
+                continue
             if st.st_file_attributes & ONLINE_ONLY:
                 skipped.append((sdb.short(cfg, path), ONLINE, path))
                 continue
@@ -301,6 +306,10 @@ class Known:
                 self.by_text.setdefault(h_text, (sid, rev))
                 self.own_full[sid].setdefault(h_full, rev)
                 self.texts[sid][h_text].add(rev)
+        # 직접 뺀 내용이라도 글·그림이 같은 Rev 가 라이브러리에 남아 있으면 막지 않는다. 막으면 남은 쪽까지 사용처에서 사라진다
+        registered = {h for texts in self.texts.values() for h in texts}
+        self.ignored -= registered
+        self.aged = {h: at for h, at in self.aged.items() if h not in registered}
         if self.current and not self.revs:   # 대장을 못 읽은 채 스캔하면 모든 장을 새것으로 등록해 버린다 (2026-11-06 에 실제로 일어남). 미리 막는다
             raise SystemExit(tr("대장의 Rev 정보를 읽지 못했습니다. 스캔을 멈춥니다. (slides 는 있는데 revisions 가 비어 있음)"))
         self.copies = set()   # 덱 안에서 복제해 고친 장 {(덱, 번호)} — mark_copies 가 채운다
@@ -418,7 +427,7 @@ def refresh_usages(cfg, db, rows=None, skipped=None):
     K = Known(db)
     K.mark_copies(rows)
     # 읽지 못한 덱(OneDrive 에만 있음 등)에 들어 있던 Rev 는 사용처에서 빠지므로 따로 기억해 둔다. '쓰는 덱이 없는 Rev'로 정리하지 않기 위해서다
-    unread = held_unread(cfg, db, {r["deck"] for r in rows})
+    unread = held_unread(cfg, db, {r["deck"] for r in rows}, skipped)
     db.execute("DELETE FROM unread_usages")
     db.executemany("INSERT INTO unread_usages VALUES (?,?,?)", sorted(unread))
     db.execute("DELETE FROM decks")
@@ -578,6 +587,10 @@ def make_plan(cfg, db, rows=None, skipped=None):
     for r, u in cls:
         if u and u["state"] in ("최신", "구버전"):
             used_in[(u["sid"], u["rev"])].add((r["deck"], r["index"]))
+    scanned = {r["deck"] for r in rows}
+    held = held_unread(cfg, db, scanned, skipped)   # 지금 읽지 못한 덱(OneDrive 에만 있음 등)이 쓰던 것. 쓰이는 것으로 친다
+    for deck, sid, rev in held:
+        used_in[(sid, rev)].add((deck, 0))
 
     # 1) 태그가 있는 슬라이드를 덱에서 고친 것 → 자동으로 새 Rev
     handled = set()
@@ -655,6 +668,8 @@ def make_plan(cfg, db, rows=None, skipped=None):
                         plan["new_slides"].append([rev_spec(m) for m in pending])
                         pending = []
                     cur = c["known"]
+                elif cur and cur[0] in promoted_now and cur[1] == K.current[cur[0]] and not pending:
+                    continue   # 이번 스캔에서 덱의 수정이 먼저 그다음 번호를 받는다. 번호가 겹치지 않게 다음 스캔에서 올린다
                 elif cur and cur[1] == K.current[cur[0]] and not pending:
                     spec = rev_spec(c)   # 최신 Rev 다음에 나온 새 내용 → 그 슬라이드의 새 Rev
                     new_revs[cur[0]].append(spec)
@@ -679,11 +694,11 @@ def make_plan(cfg, db, rows=None, skipped=None):
     # 4) 지난 스캔에는 있었는데 지금은 파일이 없어진 덱 → 그 덱에서만 쓰이던 슬라이드는 라이브러리에서 완전히 삭제한다.
     #    파일이 실제로 없을 때만 해당한다. 온라인 전용이거나 읽지 못해 건너뛴 파일, 스캔 폴더 자체가 안 보이는 경우는 건드리지 않는다
     roots = [Path(f) for f in cfg["scan_folders"] if Path(f).is_dir()]
-    scanned = {r["deck"] for r in rows}
+    moved = skipped_names(skipped)   # 같은 이름의 파일이 건너뛴 것 가운데 있으면 지운 것이 아니라 옮긴 것으로 본다
     gone = {p for (p,) in db.execute("SELECT path FROM decks")
-            if p not in scanned and not Path(p).exists() and any(Path(p).is_relative_to(f) for f in roots)}
+            if p not in scanned and Path(p).name.lower() not in moved and not Path(p).exists() and any(Path(p).is_relative_to(f) for f in roots)}
     if gone:
-        used_now = {u["sid"] for u in (classify(r, K) for r in order) if u}
+        used_now = {u["sid"] for u in (classify(r, K) for r in order) if u} | {sid for _, sid, _ in held}
         where = collections.defaultdict(set)
         for sid, path in db.execute("SELECT slide_id, deck_path FROM usages"):
             where[sid].add(path)
@@ -693,7 +708,7 @@ def make_plan(cfg, db, rows=None, skipped=None):
     # 5) 쓰는 덱이 없는 Rev → 제외 보관으로 옮긴다. 여기서는 등록·개정이 끝난 뒤의 상태를 미리 어림한 것이고,
     #    실제로 뺄 것은 run 이 등록을 마친 뒤 대장에서 다시 계산한다 (tidy_revisions)
     used = {(u["sid"], u["rev"]) for u in (classify(r, K) for r in order) if u}
-    used |= {(sid, rev) for _, sid, rev in held_unread(cfg, db, scanned)}
+    used |= {(sid, rev) for _, sid, rev in held}
     plan["tidy"], plan["tidy_held"] = unused_revisions(cfg, db, used)
 
     plan["files"] = (len(plan["promote"]) + sum(len(x) for x in plan["new_slides"]) + sum(len(x["revs"]) for x in plan["new_revs"])
@@ -899,16 +914,28 @@ def commit(cfg, db, lib, owner):
     """한 슬라이드의 원본 파일이 모두 만들어졌을 때 제자리에 놓고 대장에 기록한다.
 
     현재본은 slides/ 에만 둔다 (이력 폴더에 사본을 두지 않는다). 새 Rev 가 생기면 그때까지의 현재본을 _history 로 옮긴다.
+    중간에 실패하면(디스크가 가득 참 등) 파일과 대장을 모두 앞의 상태로 돌려놓고 오류를 낸다.
     """
+    files = sl.Moves(lib, db)
+    try:
+        commit_files(cfg, db, lib, owner, files.move)
+        files.confirm(db)
+        db.commit()
+    except BaseException as e:
+        db.rollback()
+        stuck = files.undo()
+        if stuck:
+            raise RuntimeError(f"{explain(e)}. {stuck}")
+        raise
+    files.finish()
+
+
+def commit_files(cfg, db, lib, owner, put):
+    """commit 의 알맹이. put(지금 자리, 새 자리): 파일을 옮긴다."""
     sid, kind = owner["sid"], owner["kind"]
     jobs = sorted(owner["jobs"], key=lambda j: j["rev"])
     last = jobs[-1]
     main = lib / "slides" / f"{sid}.pptx"
-
-    def put(src, dest):
-        dest.parent.mkdir(parents=True, exist_ok=True)   # 새 라이브러리에는 slides\_history 가 아직 없다
-        dest.unlink(missing_ok=True)
-        shutil.move(str(src), str(dest))
 
     if kind == "new":
         spec = last["spec"]
@@ -939,7 +966,6 @@ def commit(cfg, db, lib, owner):
             db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", (*j["state"], sid, j["rev"]))
     sdb.log(db, {"new": "등록", "revs": "개정", "promote": "개정"}[kind], slide_id=sid, deck_path=last["spec"]["deck"],
             detail=f"Rev {last['rev']} ({owner['note']})")
-    db.commit()
 
 
 def verify_retag(path, before, tags):
@@ -1058,13 +1084,15 @@ def run(cfg, db, plan, progress=None, cancelled=None):
     슬라이드 하나의 파일이 다 만들어질 때마다 대장에 기록하므로, 중간에 멈춰도 다음 스캔에서 나머지를 이어서 한다.
     """
     lib = Path(cfg["library_root"])
+    sl.require_ready(db, lib)   # 앞서 끊긴 일이 있으면 먼저 마무리한다
     (ri.TMP / "wip").mkdir(parents=True, exist_ok=True)
     if plan.get("restore"):   # 먼저 되살린다. 번호 매기기와 판별이 그 뒤의 대장을 기준으로 해야 한다
         sl.restore(cfg, db, lib, plan["restore"], True)
     purged = [sid for sid in plan.get("purge") or [] if db.execute("SELECT 1 FROM slides WHERE slide_id = ?", (sid,)).fetchone()]
     if purged:   # 없어진 덱에서만 쓰이던 슬라이드: 보관하지 않고 지운다. 내용을 기억하지는 않으므로 같은 내용이 다시 나타나면 새로 등록된다
-        sl.remove(cfg, db, lib, purged, True, "deck")
-        sl.purge(db, lib, purged)
+        purged = sl.remove(cfg, db, lib, purged, True, "deck")
+        if purged:
+            sl.purge(db, lib, purged)
     total = plan["files"] + len(plan["retag"]) + len(plan.get("tidy") or [])
     state = {"done": 0}
 
@@ -1122,7 +1150,7 @@ def run(cfg, db, plan, progress=None, cancelled=None):
     ri.TMP.mkdir(parents=True, exist_ok=True)
     app, was_running = ri.start_app()
     try:
-        for deck in sorted(by_deck, key=lambda d: (Path(d).stat().st_size, d)):
+        for deck in sorted(by_deck, key=lambda d: (file_size(d), d)):   # 그 사이 없어진 덱은 아래에서 실패로 적고 나머지를 한다
             if stop():
                 break
             jobs = sorted(by_deck[deck], key=lambda j: j["spec"]["src_index"])
@@ -1172,7 +1200,11 @@ def run(cfg, db, plan, progress=None, cancelled=None):
                     if o["failed"]:
                         report["failed"].append((o["sid"], o["failed"]))
                     else:
-                        commit(cfg, db, lib, o)
+                        try:
+                            commit(cfg, db, lib, o)
+                        except Exception as e:   # 한 슬라이드를 놓지 못해도(파일이 잠김 등) 나머지는 한다
+                            report["failed"].append((o["sid"], [explain(e)]))
+                            continue
                         report["registered" if o["kind"] == "new" else "revised"] += 1
         report["cancelled"] = stop()
         if not report["cancelled"] and not report["failed"]:
@@ -1187,8 +1219,16 @@ def run(cfg, db, plan, progress=None, cancelled=None):
     finally:
         ri.stop_app(app, was_running)
     report["unread"] = refresh_usages(cfg, db)
-    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
+    if not sdb.export_where_used(db, lib / tr("사용처.xlsx")):
+        report["problems"].append((tr("사용처.xlsx"), tr(sl.EXPORT_BUSY)))
     return report
+
+
+def file_size(path):
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return 0
 
 
 def summarize(report):
@@ -1267,8 +1307,12 @@ def detach_revision(cfg, db, lib, app, sid, rev):
                           (prefix,)).fetchone()[0] or 0)
     new = cfg["id_format"].format(prefix=prefix, seq=seq)
     out = lib / "slides" / f"{new}.pptx"
-    shutil.move(str(src), str(out))   # 떼어 낸 Rev 의 파일이 새 슬라이드의 현재본이 된다
+    files = sl.Moves(lib, db)
     try:
+        # 떼어 낸 Rev 의 파일이 새 슬라이드의 현재본이 된다. 아래에서 태그를 고쳐 저장하므로 사본을 쓰고, 원래 파일은 끝날 때까지 비켜 둔다
+        files.making(out)
+        shutil.copy2(src, out)
+        files.drop(src)
         pres = app.Presentations.Open(str(out), 0, 0, 0)   # 태그를 새 ID 로 바꾸고 썸네일을 만든다
         try:
             for k, v in sl.tags_for(cfg, new, 1, h_full, h_text).items():
@@ -1286,7 +1330,7 @@ def detach_revision(cfg, db, lib, app, sid, rev):
                    (new, f"slides/{new}.pptx", tr("{sid} r{rev} 에서 분리").format(sid=sid, rev=rev), sid, rev))
         db.execute("UPDATE rev_alias SET slide_id = ?, rev = 1 WHERE slide_id = ? AND rev = ?", (new, sid, rev))
         if rev == current:   # 최신 Rev 를 뗐으면 그 앞 Rev 가 다시 현재본
-            shutil.move(str(history_file(lib, sid, prev)), str(main))
+            files.move(history_file(lib, sid, prev), main)
             info = scan_slides(main)[0]
             db.execute("UPDATE slides SET current_rev = ?, title = ?, text = ?, size = NULL WHERE slide_id = ?", (prev, info["title"], info["text"].lower(), sid))
             db.execute("UPDATE revisions SET file = ? WHERE slide_id = ? AND rev = ?", (f"slides/{sid}.pptx", sid, prev))
@@ -1295,16 +1339,18 @@ def detach_revision(cfg, db, lib, app, sid, rev):
                 pres.Slides(1).Export(str(lib / "thumbs" / f"{sid}.png"), "PNG", 640, 360)
             finally:
                 pres.Close()
+        renumber_unread(db, {(sid, rev): (new, 1)})
         sdb.log(db, "분리", slide_id=new, detail=f"{sid} r{rev} → {new} r1")
+        files.confirm(db)
         db.commit()
-    except BaseException:   # 중간에 실패하면 대장을 되돌리고 옮긴 파일도 제자리에 둔다 (대장과 파일이 어긋나지 않게)
+    except BaseException as e:   # 중간에 실패하면 대장을 되돌리고 옮긴 파일도 제자리에 둔다 (대장과 파일이 어긋나지 않게)
         db.rollback()
-        if rev == current and main.exists() and out.exists():   # 앞 Rev 를 현재본 자리로 옮긴 뒤였다
-            shutil.move(str(main), str(history_file(lib, sid, prev)))
-        if out.exists() and not src.exists():
-            shutil.move(str(out), str(src))
-        (lib / "thumbs" / f"{new}.png").unlink(missing_ok=True)
+        stuck = files.undo()
+        sl.unlink_quiet(lib / "thumbs" / f"{new}.png")
+        if stuck:
+            raise RuntimeError(f"{e}. {stuck}")
         raise
+    files.finish()
     rev_thumb(lib, sid, rev).unlink(missing_ok=True)   # 떼어 낸 Rev 의 그림은 새 슬라이드의 썸네일로 새로 만들었다
     return new
 
@@ -1353,12 +1399,19 @@ def remove_revision(cfg, db, sid, rev):
 
 # ---------- 쓰는 덱이 없는 Rev 정리 ----------
 
-def held_unread(cfg, db, read):
+def skipped_names(skipped):
+    """건너뛴 파일들의 이름 (소문자)."""
+    return {Path(s[-1]).name.lower() for s in skipped or []}
+
+
+def held_unread(cfg, db, read, skipped=None):
     """지금 읽지 못한 덱(OneDrive 에만 있음, 잠김 등)에 마지막으로 들어 있던 Rev: {(덱, ID, Rev)}. read: 이번에 읽은 덱들.
 
     스캔 폴더 안에 파일이 그대로 있는 덱, 그리고 스캔 폴더 자체가 안 보이는(드라이브가 안 붙음 등) 곳의 덱이 해당한다.
     스캔 폴더는 보이는데 파일이 없어진 덱과, 스캔 폴더에서 뺀 곳의 덱은 잊는다.
+    다만 건너뛴 파일(skipped) 가운데 같은 이름이 있으면 옮겨진 것으로 보고 잊지 않는다 (옮긴 덱이 OneDrive 에만 있어 아직 못 읽음).
     """
+    moved = skipped_names(skipped)
     roots = {Path(f): Path(f).is_dir() for f in cfg["scan_folders"]}
     alive = {}
     out = set()
@@ -1367,7 +1420,7 @@ def held_unread(cfg, db, read):
             continue
         if deck not in alive:
             seen = [ok for f, ok in roots.items() if Path(deck).is_relative_to(f)]
-            alive[deck] = bool(seen) and (not all(seen) or Path(deck).exists())
+            alive[deck] = bool(seen) and (not all(seen) or Path(deck).exists() or Path(deck).name.lower() in moved)
         if alive[deck]:
             out.add((deck, sid, rev))
     return out
@@ -1539,17 +1592,29 @@ def copy_with_tags(src, dst, tags):
                         shutil.copyfileobj(a, b, 1 << 20)
 
 
-def move_wait(src, dst, seconds=90):
-    """같은 드라이브 안에서 파일을 옮긴다. OneDrive 가 잠깐 잡고 있으면 풀릴 때까지 다시 시도한다."""
-    deadline = time.time() + seconds
-    while True:
-        try:
-            os.replace(src, dst)
-            return
-        except PermissionError:
-            if time.time() > deadline:
-                raise
-            time.sleep(1)
+def place(files, moves, mark):
+    """파일들의 자리를 한꺼번에 바꾼다 (서로 자리를 맞바꾸는 것도 있다). files: sl.Moves, moves: [(지금 자리, 새 자리, 고쳐 적을 태그 또는 None)]"""
+    staged = []
+    for k, (src, dst, tags) in enumerate(moves):   # 먼저 모두 임시 이름으로 빼 둔다
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f"{mark}{k}_{files.token}_{dst.name}")
+        if tags:
+            files.making(tmp)
+            copy_with_tags(src, tmp, tags)
+            files.drop(src)
+        else:
+            files.move(src, tmp)
+        staged.append((tmp, dst))
+    for tmp, dst in staged:
+        files.move(tmp, dst)
+
+
+def renumber_unread(db, new):
+    """ID·Rev 번호가 바뀔 때 '읽지 못한 덱이 쓰던 것'의 기억도 새 번호로 바꾼다. 안 바꾸면 쓰이는 Rev 를 쓰는 덱이 없는 것으로 보고 정리한다.
+    new: {(앞 ID, 앞 Rev): (새 ID, 새 Rev)}"""
+    rows = [(deck, sid, rev) for deck, sid, rev in db.execute("SELECT deck_path, slide_id, rev FROM unread_usages") if (sid, rev) in new]
+    db.executemany("DELETE FROM unread_usages WHERE deck_path = ? AND slide_id = ? AND rev = ?", rows)
+    db.executemany("INSERT OR REPLACE INTO unread_usages VALUES (?,?,?)", [(deck, *new[(sid, rev)]) for deck, sid, rev in rows])
 
 
 def merge_order(db, ids):
@@ -1616,6 +1681,10 @@ def merge_slides(cfg, db, target, order):
             moves.append((img, img_dst, None))
 
     db.commit()
+    try:
+        files = sl.Moves(lib, db)   # 대장을 고치기 전에: 앞서 끊긴 일이 있으면 여기서 마무리하거나 멈춘다
+    except RuntimeError as e:
+        raise SystemExit(str(e))
     index_dir = lib / "_index"
     shutil.copy2(index_dir / "slidelib.db", index_dir / "slidelib.before_merge.db")   # 합치기 직전의 대장 (가장 최근 1개)
 
@@ -1635,6 +1704,7 @@ def merge_slides(cfg, db, target, order):
         db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)", (target, n, h_full, h_text, first_seen, deck, index, kept, note))
     for h_full, h_text, sid, rev in aliases:
         db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", (h_full, h_text, target, new_rev[(sid, rev)]))
+    renumber_unread(db, {key: (target, n) for key, n in new_rev.items()})
     words = list(dict.fromkeys(w.strip() for sid in [target] + gone for w in (info[sid]["keywords"] or "").split(",") if w.strip()))
     memos = list(dict.fromkeys(info[sid]["memo"].strip() for sid in [target] + gone if (info[sid]["memo"] or "").strip()))
     db.execute("UPDATE slides SET current_rev = ?, title = ?, text = ?, size = ?, keywords = ?, memo = ? WHERE slide_id = ?",
@@ -1651,36 +1721,22 @@ def merge_slides(cfg, db, target, order):
         sdb.log(db, "합치기", slide_id=target, detail=tr("{sid} (Rev {0}) 를 {target} 에 합침").format(info[sid]['current_rev'], sid=sid, target=target))
     sdb.log(db, "합치기", slide_id=target, detail=tr("Rev 순서: ") + " → ".join(f"{sid} r{rev}" for sid, rev in order))
 
-    # 2) 파일: 먼저 모두 임시 이름으로 빼 두고(태그를 고칠 것은 고친 사본을 만들고), 그다음 제자리에 놓는다
-    staged = []   # (임시 파일, 새 자리, 지금 자리, 사본인가)
+    # 2) 파일: 먼저 모두 임시 이름으로 빼 두고(태그를 고칠 것은 고친 사본을 만들고), 그다음 제자리에 놓는다.
+    #    대장을 확정할 때까지 어디서 실패해도 파일과 대장을 모두 원래대로 돌려놓는다
     try:
-        for k, (src, dst, tags) in enumerate(moves):
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_name(f"~merge{k}_{dst.name}")
-            tmp.unlink(missing_ok=True)
-            staged.append((tmp, dst, src, bool(tags)))
-            if tags:
-                copy_with_tags(src, tmp, tags)
-            else:
-                move_wait(src, tmp, 20)
-    except Exception as e:   # 아직 아무것도 확정하지 않았다. 원래대로 돌려놓는다
+        place(files, moves, "~merge")
+        for sid in ids:   # 최신이 되지 못한 쪽의 현재본 그림이 남았으면 지운다
+            leftover = lib / "thumbs" / f"{sid}.png"
+            if sid != target and leftover.exists():
+                files.drop(leftover)
+        files.confirm(db)
+        db.commit()
+    except Exception as e:
         db.rollback()
-        for tmp, dst, src, copied in staged:
-            if copied:
-                tmp.unlink(missing_ok=True)
-            elif tmp.exists():
-                move_wait(tmp, src, 20)
-        raise SystemExit(tr("합치지 못했습니다. 라이브러리는 그대로입니다 ({0})").format(sl.why(e)))
-    for tmp, dst, src, copied in staged:
-        if copied:
-            src.unlink()
-    for tmp, dst, src, copied in staged:
-        move_wait(tmp, dst)
-    for sid in ids:   # 최신이 되지 못한 쪽의 현재본 그림이 남았으면 지운다
-        leftover = lib / "thumbs" / f"{sid}.png"
-        if sid != target and leftover.exists():
-            leftover.unlink()
-    db.commit()
+        stuck = files.undo()
+        raise SystemExit(tr("합치지 못했습니다 ({0}). {1}").format(sl.why(e), stuck) if stuck else
+                         tr("합치지 못했습니다. 라이브러리는 그대로입니다 ({0})").format(sl.why(e)))
+    files.finish()
     refresh_usages(cfg, db)
     sdb.export_where_used(db, lib / tr("사용처.xlsx"))
     return {"target": target, "revs": total, "gone": gone}
@@ -1724,6 +1780,10 @@ def reorder_revisions(cfg, db, sid, order):
     if not any(rev != n for n, rev in enumerate(order, start=1)):
         return
     db.commit()
+    try:
+        files = sl.Moves(lib, db)   # 대장을 확정할 때까지 어디서 실패해도 파일과 대장을 모두 원래대로 돌려놓는다
+    except RuntimeError as e:
+        raise SystemExit(str(e))
     shutil.copy2(lib / "_index" / "slidelib.db", lib / "_index" / "slidelib.before_reorder.db")   # 직전의 대장 (가장 최근 1개)
 
     aliases = db.execute("SELECT h_full, h_text, rev FROM rev_alias WHERE slide_id = ?", (sid,)).fetchall()
@@ -1739,39 +1799,25 @@ def reorder_revisions(cfg, db, sid, order):
         db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)", (sid, n, h_full, h_text, first_seen, deck, index, kept, note))
     for h_full, h_text, rev in aliases:
         db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", (h_full, h_text, sid, new_rev[rev]))
+    renumber_unread(db, {(sid, rev): (sid, n) for rev, n in new_rev.items()})
     db.execute("UPDATE slides SET current_rev = ? WHERE slide_id = ?", (total, sid))
     sdb.log(db, "Rev 번호 조정", slide_id=sid, detail=tr("새 순서: ") + " → ".join(f"r{rev}" for rev in order))
 
-    staged = []   # (임시 파일, 새 자리, 지금 자리, 사본인가) — 먼저 모두 빼 두고 그다음 제자리에 놓는다
     try:
-        for k, (src, dst, tags) in enumerate(moves):
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_name(f"~reorder{k}_{dst.name}")
-            tmp.unlink(missing_ok=True)
-            staged.append((tmp, dst, src, bool(tags)))
-            if tags:
-                copy_with_tags(src, tmp, tags)
-            else:
-                move_wait(src, tmp, 20)
-    except Exception as e:   # 아직 아무것도 확정하지 않았다. 원래대로 돌려놓는다
+        place(files, moves, "~reorder")
+        if order[-1] != cur:   # 최신이 바뀌었으면 제목·본문은 새 최신 파일의 것
+            main = lib / "slides" / f"{sid}.pptx"
+            if main.exists():
+                info = scan_slides(main)[0]
+                db.execute("UPDATE slides SET title = ?, text = ?, size = NULL WHERE slide_id = ?", (info["title"], info["text"].lower(), sid))
+        files.confirm(db)
+        db.commit()
+    except Exception as e:
         db.rollback()
-        for tmp, dst, src, copied in staged:
-            if copied:
-                tmp.unlink(missing_ok=True)
-            elif tmp.exists():
-                move_wait(tmp, src, 20)
-        raise SystemExit(tr("번호를 바꾸지 못했습니다. 라이브러리는 그대로입니다 ({0})").format(sl.why(e)))
-    for tmp, dst, src, copied in staged:
-        if copied:
-            src.unlink()
-    for tmp, dst, src, copied in staged:
-        move_wait(tmp, dst)
-    if order[-1] != cur:   # 최신이 바뀌었으면 제목·본문은 새 최신 파일의 것
-        main = lib / "slides" / f"{sid}.pptx"
-        if main.exists():
-            info = scan_slides(main)[0]
-            db.execute("UPDATE slides SET title = ?, text = ?, size = NULL WHERE slide_id = ?", (info["title"], info["text"].lower(), sid))
-    db.commit()
+        stuck = files.undo()
+        raise SystemExit(tr("번호를 바꾸지 못했습니다 ({0}). {1}").format(sl.why(e), stuck) if stuck else
+                         tr("번호를 바꾸지 못했습니다. 라이브러리는 그대로입니다 ({0})").format(sl.why(e)))
+    files.finish()
 
 
 def apply_rev_order(cfg, db, sid, order):

@@ -15,6 +15,7 @@
 """
 import argparse
 import collections
+import ctypes
 import datetime
 import hashlib
 import json
@@ -22,10 +23,14 @@ import os
 import posixpath
 import re
 import shutil
+import socket
+import sqlite3
 import stat
 import subprocess
 import sys
 import time
+import unicodedata
+import uuid
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote
@@ -59,7 +64,8 @@ def is_open(path, opened=None):
     path = Path(path)
     if any(q.name in ("~$" + path.name, "~$" + path.name[2:]) for q in path.parent.glob("~$*")):
         return True
-    return any(same_file(path, o) for o in (open_in_powerpoint() if opened is None else opened))
+    # 같은 덱인지 확실하지 않은 주소(None)도 열린 것으로 본다: 열려 있는데 파일을 고치면 PowerPoint 가 나중에 옛 내용으로 덮어쓴다
+    return any(match_open(path, o) is not False for o in (open_in_powerpoint() if opened is None else opened))
 
 
 def open_in_powerpoint():
@@ -68,11 +74,77 @@ def open_in_powerpoint():
     return slidelib_ppt.open_files()
 
 
+def sync_roots():
+    """이 PC 의 OneDrive 동기화 폴더: [(웹 주소의 앞부분, 로컬 폴더)]. OneDrive 가 레지스트리에 적어 둔 것이다."""
+    import winreg
+    out = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\SyncEngines\Providers\OneDrive") as top:
+            for i in range(winreg.QueryInfoKey(top)[0]):
+                try:
+                    with winreg.OpenKey(top, winreg.EnumKey(top, i)) as k:
+                        pair = (winreg.QueryValueEx(k, "UrlNamespace")[0], winreg.QueryValueEx(k, "MountPoint")[0])
+                        try:   # 라이브러리 안의 한 폴더만 동기화한 것: 주소는 라이브러리의 맨 위인데 로컬 자리는 그 폴더라 곧바로 이어지지 않는다
+                            if winreg.QueryValueEx(k, "IsFolderScope")[0]:
+                                continue
+                        except OSError:
+                            pass
+                except OSError:
+                    continue
+                if all(pair) and pair not in out:
+                    out.append(pair)
+    except OSError:
+        pass
+    return out
+
+
+def path_parts(text):
+    return [unicodedata.normalize("NFC", x).casefold() for x in re.split(r"[\\/]+", str(text)) if x]
+
+
+def same_path(a, b):
+    """두 로컬 경로가 같은 파일인가 (대소문자, 드라이브 별칭 등으로 달리 적혀 있어도)."""
+    if path_parts(os.path.abspath(a)) == path_parts(os.path.abspath(b)):
+        return True
+    if path_parts(a)[-1:] != path_parts(b)[-1:]:
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def match_open(path, full_name):
+    """로컬 경로와 PowerPoint 가 알려 준 이름(로컬 경로 또는 OneDrive 웹 주소)이 같은 파일인가: True / False / None(확실하지 않음).
+
+    예전에는 파일 이름과 바로 위 폴더 이름만 같으면 같다고 보았다. 그러면 0901\\final\\R.pptx 를 열어 둔 채 0902\\final\\R.pptx 를 고칠 때
+    열려 있는 엉뚱한 덱이 바뀐다.
+    """
+    if "://" not in str(full_name):
+        return same_path(path, full_name)
+    unsure = False
+    for name in dict.fromkeys((unquote(str(full_name).split("?")[0]), str(full_name).split("?")[0])):   # 주소가 %20 꼴인지 그대로인지 알 수 없어 둘 다 본다
+        original = [x for x in re.split(r"[\\/]+", name) if x]
+        url = path_parts(name)
+        for root, mount in sorted(sync_roots(), key=lambda r: -len(r[0])):
+            ns = path_parts(unquote(root))
+            if url[:len(ns)] != ns:
+                continue
+            rest = original[len(ns):]
+            if "docs.live.net" in ns[-1] and rest and re.fullmatch(r"[0-9a-fA-F]{8,}", rest[0]):
+                rest = rest[1:]   # 개인용 OneDrive 는 주소에 계정 번호가 끼어 있다
+            local = Path(mount, *rest)
+            if local.exists():
+                return same_path(path, local)
+        unsure |= url[-1:] == path_parts(path)[-1:]
+    # 로컬 자리를 알 수 없는 주소다 (동기화하지 않는 곳의 문서, 공유 폴더의 바로 가기 등). 경로의 끝이 같아도 다른 문서일 수 있으므로
+    # 같다고 하지 않는다. 파일 이름이 같으면 이 덱일 수도 있으니 파일도 고치지 않게 '확실하지 않음'으로 한다
+    return None if unsure else False
+
+
 def same_file(path, full_name):
-    """로컬 경로와 PowerPoint 가 알려 준 이름(로컬 경로 또는 OneDrive 웹 주소)이 같은 파일인가: 파일 이름과 바로 위 폴더 이름이 같으면 같다고 본다."""
-    a = [x.lower() for x in re.split(r"[\\/]+", str(path)) if x]
-    b = [x.lower() for x in re.split(r"[\\/]+", unquote(str(full_name))) if x]
-    return len(a) >= 2 and len(b) >= 2 and a[-2:] == b[-2:]
+    """PowerPoint 에 열린 그 문서가 이 덱임이 확실한가."""
+    return match_open(path, full_name) is True
 
 
 # ---------- 라이브러리 폴더 옮기기 ----------
@@ -225,17 +297,29 @@ def restore_backup(cfg, db, lib, deck, file):
         held = work / ("restore_" + backup_key(deck) + file.suffix)
         copy_wait(file, held)                      # 백업을 먼저 빼 둔다 (아래에서 덱마다 1개만 남기면서 지워진다)
         bak = backup(lib, deck, time.strftime("%Y%m%d_%H%M%S")) if deck.exists() else None
-        copy_wait(held, deck)
+        try:
+            put_file(held, deck)
+        except OSError:   # 덱은 그대로다. 위에서 지워진 백업을 다시 놓아 나중에 또 되돌릴 수 있게 한다
+            file.parent.mkdir(parents=True, exist_ok=True)
+            copy_wait(held, file)
+            raise
         held.unlink(missing_ok=True)
-    except PermissionError as e:
+    except OSError as e:
         raise SystemExit(tr("되돌리지 못했습니다 ({0})").format(why(e)))
     sdb.log(db, "되돌림", deck_path=str(deck), detail=tr("{0} 의 백업으로 되돌림").format(file.parent.name) + (tr(". 되돌리기 전의 덱은 백업 {bak}").format(bak=bak) if bak else ""))
     db.commit()
     return bak
 
 
+HOLD_SECONDS = 20   # 라이브러리 파일을 옮길 때, 다른 프로그램이 잡고 있으면 기다리는 시간
+PUT_SECONDS = 90    # 덱에 덮어쓸 때 기다리는 시간
+
+
 def copy_wait(src, dst, seconds=90):
-    """파일을 복사한다. 방금 저장된 파일은 PowerPoint·OneDrive 가 잠깐 잡고 있을 수 있어, 풀릴 때까지 다시 시도한다."""
+    """파일을 복사한다. 방금 저장된 파일은 PowerPoint·OneDrive 가 잠깐 잡고 있을 수 있어, 풀릴 때까지 다시 시도한다.
+
+    도중에 실패하면 Windows 가 dst 를 지운다. 그래서 있는 파일(덱)에 덮어쓸 때는 이것이 아니라 put_file 을 쓴다.
+    """
     deadline = time.time() + seconds
     while True:
         try:
@@ -245,6 +329,324 @@ def copy_wait(src, dst, seconds=90):
             if time.time() > deadline:
                 raise
             time.sleep(2)
+
+
+def move_wait(src, dst, seconds=None):
+    """같은 드라이브 안에서 파일을 옮긴다 (dst 가 있으면 바꿔 놓는다). OneDrive 가 잠깐 잡고 있으면 풀릴 때까지 다시 시도한다."""
+    deadline = time.time() + (HOLD_SECONDS if seconds is None else seconds)
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.time() > deadline:
+                raise
+            time.sleep(1)
+
+
+PINNED = 0x80000
+
+
+def put_file(src, dst, seen=None):
+    """src 의 내용을 dst 에 놓는다. 중간에 실패하거나 전원이 꺼져도 dst 는 앞의 것 그대로거나 새것이지, 없어지거나 반쯤 쓰이지 않는다.
+
+    같은 폴더에 다 써 놓은 뒤 이름을 바꿔 끼운다. 이름이 .tmp 로 끝나 스캔과 OneDrive 는 이 파일을 보지 않는다.
+    seen: 작업을 시작할 때의 dst 의 (수정 시각, 크기). 바꿔 끼우기 직전에 다시 보고, 달라졌으면(그 사이 사용자가 저장함) 놓지 않는다.
+    """
+    src, dst = Path(src), Path(dst)
+    tmp = dst.with_name(f"~slidelib_{backup_key(dst)}.tmp")
+    try:
+        copy_wait(src, tmp, PUT_SECONDS)
+        os.chmod(tmp, stat.S_IWRITE)
+        with open(tmp, "r+b") as f:
+            os.fsync(f.fileno())
+        if tmp.stat().st_size != src.stat().st_size:
+            raise OSError(tr("복사한 파일이 원래 파일과 다릅니다: ") + dst.name)
+        deadline = time.time() + PUT_SECONDS
+        while True:
+            if seen is not None:
+                st = dst.stat()
+                if (st.st_mtime, st.st_size) != tuple(seen):
+                    raise RuntimeError(tr("작업하는 사이에 덱이 바뀌어 덮어쓰지 않았습니다. 다시 스캔한 뒤 해 주세요"))
+            try:
+                pinned = dst.exists() and dst.stat().st_file_attributes & PINNED
+                os.replace(tmp, dst)
+                if pinned:   # OneDrive 의 '이 장치에 항상 유지' 표시를 이어받는다
+                    ctypes.windll.kernel32.SetFileAttributesW(str(dst), dst.stat().st_file_attributes | PINNED)
+                return
+            except PermissionError:
+                if time.time() > deadline:
+                    raise
+                time.sleep(2)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def drive_of(path):
+    return os.path.splitdrive(os.path.abspath(path))[0].lower()
+
+
+def shift(src, dst):
+    """파일을 옮긴다. 다른 드라이브 사이(변환한 파일을 두는 임시 폴더 → 라이브러리)면 복사한 뒤 지운다."""
+    if drive_of(src) == drive_of(dst):
+        move_wait(src, dst)
+    else:
+        put_file(src, dst)
+        unlink_quiet(src)
+
+
+def unlink_quiet(path):
+    """파일을 지운다 (읽기 전용이어도). 못 지워도 오류를 내지 않는다. 반환: 이제 없는가"""
+    path = Path(path)
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except PermissionError:
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            path.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+
+NOT_READY = ("앞서 하던 일이 끝나지 않았거나 제자리로 돌려놓지 못한 파일이 있어 지금은 할 수 없습니다. "
+             "라이브러리의 파일을 열어 둔 프로그램을 닫고 잠시 뒤 다시 해 주세요")
+
+
+def require_ready(db, lib):
+    """라이브러리 파일을 고치는 일을 시작하기 전에: 앞서 끊긴 일을 마무리한다. 마무리하지 못하면 시작하지 않는다."""
+    if recover_moves(db, lib):
+        raise SystemExit(tr(NOT_READY))
+
+
+class Moves:
+    """라이브러리 파일을 여러 개 옮기는 일. 대장과 함께 '모두 되거나, 아무것도 안 된 것'이 되게 한다.
+
+    쓰는 차례: move/drop … → 대장을 고침 → confirm(db) → db.commit() → finish(). 그 전에 실패하면 db.rollback() 뒤 undo().
+    한 가지를 옮기기 직전마다 무엇을 할지 _index/moves_*.txt 에 한 줄씩 적는다. 중간에 프로그램이 꺼지거나 되돌리지 못하면 이 기록이 남고,
+    recover_moves 가 그것을 보고 대장이 확정됐으면 뒷정리를, 아니면 파일을 되돌린다.
+    되돌리지 못한 기록이 남아 있는 동안에는 새 일을 시작하지 않는다 (여기서 오류를 낸다). 그 사이에 다른 일이 확정되면
+    나중에 옛 기록으로 되돌리다가 새 파일을 망칠 수 있기 때문이다.
+    """
+
+    def __init__(self, lib, db):
+        self.lib, self.db = Path(lib), db
+        if recover_moves(db, lib):
+            raise RuntimeError(tr(NOT_READY))
+        self.token = uuid.uuid4().hex[:12]
+        self.steps, self.count = [], 0   # 기록에 적은 것: (move|drop, 앞 자리, 새 자리) 또는 (made, 파일)
+        self.journal = self.lib / "_index" / f"moves_{self.token}.txt"
+        self.file = None
+
+    def _note(self, *what):
+        if self.file is None:
+            self.journal.parent.mkdir(parents=True, exist_ok=True)
+            self.file = open(self.journal, "w", encoding="ascii")   # 일하는 동안 열어 둔다: 하고 있는 일을 다른 프로그램이 되돌리지 못한다
+            self._note("head", self.token, socket.gethostname())
+        self.file.write(json.dumps(what) + "\n")   # 한글도 \\uXXXX 로 적어, 적다가 끊긴 줄이 있어도 앞줄은 읽힌다
+        self.file.flush()
+        os.fsync(self.file.fileno())
+
+    def _plan(self, kind, *paths):
+        self._note(kind, *(pack_path(self.lib, p) for p in paths))
+        self.steps.append((kind, *(Path(p) for p in paths)))
+
+    def close(self):
+        if self.file is not None:
+            self.file.close()
+            self.file = None
+
+    def _move(self, src, dst):
+        shift(src, dst)
+
+    def making(self, path):
+        """이제 새로 만들 파일. 되돌릴 때 지운다."""
+        self._plan("made", path)
+
+    def drop(self, path):
+        """파일을 없앤다. finish() 까지는 옆에 비켜 둔다."""
+        path = Path(path)
+        self.count += 1
+        aside = path.with_name(f"~old{self.count}_{self.token}_{path.name}")
+        self._plan("drop", path, aside)
+        self._move(path, aside)
+
+    def move(self, src, dst):
+        src, dst = Path(src), Path(dst)
+        dst.parent.mkdir(parents=True, exist_ok=True)   # 새 라이브러리에는 slides\\_history 가 아직 없다
+        if dst.exists():
+            self.drop(dst)
+        self._plan("move", src, dst)
+        self._move(src, dst)
+
+    def confirm(self, db):
+        """대장을 확정하기 직전에 부른다. 이 표시가 대장에 남아 있으면 확정된 일이다."""
+        db.execute("INSERT INTO moves_done VALUES (?, 'committed')", (self.token,))
+
+    def undo(self):
+        """되돌린다. 반환: 되돌리지 못했으면 알릴 말 ("" = 모두 제자리)."""
+        if self.file is None:
+            return ""   # 아직 아무것도 하지 않았다
+        kept = []
+        ok = roll_back(self.lib, self.steps, set(), self._note, kept)
+        self.close()
+        if ok:
+            if settle(self.db, self.token, kept):
+                unlink_quiet(self.journal)
+            return ""
+        return tr("다른 프로그램이 잡고 있어 제자리로 돌려놓지 못한 파일이 있습니다. 그 프로그램을 닫고 SlideLib 을 다시 켜면 돌려놓습니다")
+
+    def finish(self):
+        self.close()
+        if all([unlink_quiet(s[2]) for s in self.steps if s[0] == "drop"]):   # 못 지운 것이 있으면 기록을 남겨 다음에 지운다
+            unlink_quiet(self.journal)
+
+
+def pack_path(lib, path):
+    """기록에 적을 경로: 라이브러리 안이면 상대 경로로 (그 사이 라이브러리 폴더를 옮겨도 찾을 수 있게)."""
+    path, lib = Path(os.path.abspath(path)), Path(os.path.abspath(lib))
+    return ["lib", path.relative_to(lib).as_posix()] if path.is_relative_to(lib) else ["abs", str(path)]
+
+
+def set_aside(lib, path, kept):
+    """어디에 두어야 할지 알 수 없는 파일을 라이브러리의 _recovered 폴더로 옮긴다 (지우지 않는다)."""
+    dest = Path(lib) / "_recovered" / time.strftime("%Y%m%d_%H%M%S") / f"{len(kept) + 1}_{path.name}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shift(path, dest)
+    kept.append(str(dest))
+
+
+def roll_back(lib, steps, undone, note, kept):
+    """옮긴 것을 끝에서부터 되돌린다. 하나라도 막히면 거기서 멈춘다: 차례를 건너뛰면 앞뒤 파일이 뒤섞인다. 반환: 다 되돌렸는가
+
+    undone: 이미 되돌린 것의 차례. note("undone", 차례): 되돌릴 때마다 적는다. 되돌리다 꺼져도 이어서 할 수 있다.
+    kept: 제자리를 알 수 없어 따로 둔 파일을 여기에 더한다.
+    """
+    try:
+        for k in reversed(range(len(steps))):
+            kind, src, dst = (*steps[k], None)[:3]
+            if kind == "made" or k in undone:
+                continue
+            if dst.exists():
+                if not undo_step(lib, src, dst, kept):
+                    return False
+            note("undone", k)
+        # 새로 만든 사본은 맨 나중에 지운다 (옮겨진 뒤였다면 위에서 제 이름으로 돌아와 있다)
+        if not all([unlink_quiet(s[1]) for s in steps if s[0] == "made"]):
+            return False
+        note("done")   # 기록 파일을 못 지워도 두 번 되돌리지 않게
+        return True
+    except OSError:
+        return False
+
+
+def undo_step(lib, src, dst, kept):
+    """dst 로 옮긴 것을 src 로 돌려놓는다. 반환: dst 가 비었는가"""
+    if src.exists():
+        if drive_of(src) != drive_of(dst) and src.stat().st_size == dst.stat().st_size:
+            return unlink_quiet(dst)   # 다른 드라이브로 복사만 하고 (또는 되돌리며 복사만 하고) 끊겼다: src 가 남길 것이다
+        set_aside(lib, dst if drive_of(src) != drive_of(dst) else src, kept)   # 그 사이 누가 놓아둔 파일이다. 지우지 않고 비켜 둔다
+        if not dst.exists():
+            return True
+    try:
+        src.parent.mkdir(parents=True, exist_ok=True)
+        shift(dst, src)
+    except OSError:
+        if pack_path(lib, src)[0] == "lib":
+            raise
+        set_aside(lib, dst, kept)   # 변환한 파일을 두던 임시 폴더가 없어졌다. 확정되지 않은 새 파일이므로 따로 둔다
+    return not dst.exists()
+
+
+def settle(db, token, kept):
+    """되돌리기를 마친 일을 대장에 적는다. 지운 기록 파일을 OneDrive 가 되살려도 다시 되돌리지 않게 한다. 반환: 적었는가"""
+    if db.in_transaction:
+        return False
+    try:
+        db.execute("INSERT OR IGNORE INTO moves_done VALUES (?, 'undone')", (token,))
+        if kept:
+            sdb.log(db, "복구", detail=", ".join(kept))
+        db.commit()
+        return True
+    except sqlite3.Error:   # 다른 창이 대장에 쓰는 중이다. 기록 파일을 남겨 두고 다음에 적는다
+        db.rollback()
+        return False
+
+
+def recover_moves(db, lib):
+    """파일을 옮기다 프로그램이 꺼졌거나 되돌리지 못한 일을 마무리한다 (Moves 참고). 켤 때와 새 일을 시작할 때 부른다.
+
+    반환: 아직 끝나지 않은 일의 수. 0 이 아니면 새 일을 시작하면 안 된다.
+    """
+    lib = Path(lib)
+    return sum(not recover_one(db, lib, journal) for journal in sorted((lib / "_index").glob("moves_*.txt")))
+
+
+def recover_one(db, lib, journal):
+    """기록 하나를 마무리한다. 반환: 새 일을 시작해도 되는가"""
+    mine = journal.with_name(f"{journal.name.split('.')[0]}.{uuid.uuid4().hex[:6]}.txt")
+    try:
+        age = time.time() - journal.stat().st_mtime
+        os.replace(journal, mine)   # 지금 하고 있는 일이면 기록 파일이 열려 있어 실패한다
+        f = open(mine, "r+b")
+    except OSError:
+        return False
+    with f:
+        lines, good = [], 0
+        for raw in f.read().splitlines(keepends=True):
+            try:
+                if not raw.endswith(b"\n"):
+                    break
+                lines.append(json.loads(raw))
+                good += len(raw)
+            except ValueError:
+                break   # 적다가 꺼진 마지막 줄: 그 일은 아직 하지 않았다
+        if not lines or lines[0][0] != "head":
+            f.close()   # 시작하자마자 꺼졌다. 한 일이 없다
+            unlink_quiet(mine)
+            return True
+        _, token, host = lines[0]
+        if host != socket.gethostname() and age < 3600:
+            return False   # 같은 라이브러리를 쓰는 다른 PC 가 지금 하고 있는 일일 수 있다
+        try:
+            how = db.execute("SELECT how FROM moves_done WHERE token = ?", (token,)).fetchone()
+        except sqlite3.Error:   # 대장을 볼 수 없으면 확정됐는지 알 수 없다. 건드리지 않는다
+            return False
+        steps = [(x[0], *(lib / p[1] if p[0] == "lib" else Path(p[1]) for p in x[1:])) for x in lines if x[0] in ("move", "drop", "made")]
+        kept, clean = [], True
+        if how:
+            if how[0] == "committed":   # 대장이 확정된 일: 비켜 둔 옛 파일만 지운다. 못 지워도 새 일을 막지는 않는다
+                clean = all([unlink_quiet(s[2]) for s in steps if s[0] == "drop"])
+        else:
+            if not any(x[0] == "done" for x in lines):
+                f.truncate(good)   # 깨진 줄 뒤에 이어 적으면 다음에 그 뒤를 읽지 못한다
+                f.seek(good)
+
+                def note(*what):
+                    f.write(json.dumps(what).encode("ascii") + b"\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                if not roll_back(lib, steps, {x[1] for x in lines if x[0] == "undone"}, note, kept):
+                    return False
+            clean = settle(db, token, kept)
+    if clean:
+        unlink_quiet(mine)
+    return True
+
+
+def export_or_tell(db, lib):
+    """사용처 엑셀을 다시 쓴다. 엑셀에서 열어 두어 쓸 수 없으면 알리기만 한다 (하던 일은 이미 끝났다)."""
+    if not sdb.export_where_used(db, lib / tr("사용처.xlsx")):
+        print(tr(EXPORT_BUSY))
+
+
+EXPORT_BUSY = "사용처 엑셀이 다른 프로그램에서 열려 있어 갱신하지 못했습니다. 닫은 뒤 다시 스캔하면 맞춰집니다"
 
 
 def working_copy(deck_file):
@@ -302,7 +704,7 @@ def put_back(lib, tmp, deck_file, stamp, seen):
     if (st.st_mtime, st.st_size) != seen:
         raise RuntimeError(tr("작업하는 사이에 덱이 바뀌어 덮어쓰지 않았습니다. 다시 스캔한 뒤 해 주세요"))
     bak = backup(lib, deck_file, stamp)
-    copy_wait(tmp, deck_file)
+    put_file(tmp, deck_file, seen)
     tmp.unlink(missing_ok=True)
     return bak
 
@@ -353,8 +755,7 @@ def retire_current(db, lib, sid):
     src, keep = lib / "slides" / f"{sid}.pptx", lib / "slides" / "_history" / f"{sid}_r{rev}.pptx"
     if src.exists():
         keep.parent.mkdir(parents=True, exist_ok=True)   # 새 라이브러리에는 slides\_history 가 아직 없다
-        keep.unlink(missing_ok=True)
-        shutil.move(str(src), str(keep))
+        move_wait(src, keep)
 
 
 def add_revision(db, lib, sid, rev, h_full, h_text, source, index, title, note):
@@ -456,7 +857,14 @@ def deck_day(cfg, path, mtime):
 def last_used(cfg, db):
     """{슬라이드 ID: 마지막으로 쓰인 날(ISO)}. 그 ID 의 어느 Rev 든 든 덱 중 가장 최근 덱의 날짜. 어느 덱에도 없으면 등록한 날."""
     out = {sid: (at or "")[:10] for sid, at in db.execute("SELECT slide_id, created_at FROM slides")}
-    for sid, path, mtime in db.execute("SELECT DISTINCT u.slide_id, d.path, d.mtime FROM usages u JOIN decks d ON d.path = u.deck_path"):
+    rows = db.execute("SELECT DISTINCT u.slide_id, d.path, d.mtime FROM usages u JOIN decks d ON d.path = u.deck_path").fetchall()
+    for sid, path in db.execute("SELECT DISTINCT slide_id, deck_path FROM unread_usages"):   # 지금 읽지 못한 덱(OneDrive 에만 있음 등)도 쓰고 있는 것이다
+        try:
+            mtime = Path(path).stat().st_mtime
+        except OSError:
+            mtime = time.time()   # 언제 것인지 알 수 없으면 최근에 쓴 것으로 본다 (지우지 않는 쪽)
+        rows.append((sid, path, mtime))
+    for sid, path, mtime in rows:
         day = deck_day(cfg, path, mtime).isoformat()
         if day > out.get(sid, ""):
             out[sid] = day
@@ -476,9 +884,9 @@ def drop_aged(cfg, db, lib, ids, purge_now, days_note=None):
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()):
-        remove(cfg, db, lib, ids, True, "aged", "오래 안 써 제외", days_note)
-        if purge_now:
-            purge(db, lib, ids)
+        gone = remove(cfg, db, lib, ids, True, "aged", "오래 안 써 제외", days_note)
+        if purge_now and gone:   # 파일이 열려 있어 빼지 못한 것은 지우지 않는다
+            purge(db, lib, gone)
 
 
 def media_slides(db, lib):
@@ -501,12 +909,16 @@ def media_slides(db, lib):
     return sorted(out, key=lambda x: -x[2])
 
 
+KEEP_BACKUP_DAYS = 7   # 이보다 새 덱 백업은 용량 한도를 넘어도 지우지 않는다 (방금 한 교체를 되돌릴 수 있어야 한다)
+
+
 def prune_storage(cfg, db, lib, apply=True, days=None, by_date=None):
     """보관분(덱 백업·제외 보관·이전 Rev 파일)을 지워 용량을 맞춘다. 현재본·썸네일·대장은 건드리지 않는다.
 
     1) 기한이 지난 것을 지운다 — 한도를 넘었을 때, 또는 by_date(설정 prune_by_date: 여유가 있어도 지움)일 때.
        라이브러리 보관 기한(keep_unused_days)이 지난 슬라이드(마지막으로 쓰인 날 기준, ID 단위)는 제외 보관으로 옮긴다.
     2) 그래도 한도(max_gb)를 넘으면 보관분(덱 백업·제외 보관)을 종류 가리지 않고 오래된 것부터 한도 아래로 지운다.
+       최근 7일(KEEP_BACKUP_DAYS)의 덱 백업은 남긴다.
     3) 그래도 넘으면 오래 안 쓴 슬라이드부터 ID 단위(현재본·이전 Rev·썸네일 함께)로 뺀다 — 설정 auto_drop_unused 일 때만 바로 하고,
        아니면 "unused_needed" 로 알려 화면이 묻는다. 뺀 슬라이드는 그 뒤의 새 덱에 나타나면 다시 등록된다.
     days 를 주면 설정 대신 그 보관 기한을 쓴다. 기한 0 = 그 종류는 기한으로는 지우지 않는다.
@@ -542,6 +954,8 @@ def prune_storage(cfg, db, lib, apply=True, days=None, by_date=None):
         for c in cands:   # 오래된 것부터
             if remaining <= limit:
                 break
+            if c["kind"] == "덱 백업" and c["date"] > (today - dt.timedelta(days=KEEP_BACKUP_DAYS)).isoformat():
+                continue
             if id(c) not in picked:
                 picked[id(c)] = "by_limit"
                 remaining -= c["size"]
@@ -554,7 +968,9 @@ def prune_storage(cfg, db, lib, apply=True, days=None, by_date=None):
             out[why][c["kind"]][0] += 1
             out[why][c["kind"]][1] += c["size"]
     if out["still_over"]:   # ③ 보관분을 다 지워도 넘는다: 오래 안 쓴 슬라이드부터 (제외 보관을 거치지 않고 바로 지운다)
-        need, pick = remaining - limit, []
+        # 위에서 남긴 최근 덱 백업의 용량까지 슬라이드를 빼서 채우지는 않는다 (며칠 뒤 저절로 풀린다)
+        recent = sum(c["size"] for c in cands if id(c) not in picked and c["kind"] == "덱 백업")
+        need, pick = remaining - limit - recent, []
         aged_ids = {sid for sid, _, _ in aged}
         for sid, day, size in unused_slides(cfg, db, lib, 0):
             if need <= 0:
@@ -621,6 +1037,7 @@ def purge(db, lib, ids):
 
     제외한 사실과 내용은 계속 기억하므로 ID 번호를 다시 쓰지 않고, 스캔 때 다시 등록하지도 않는다.
     """
+    ids = [i for i in ids if not db.execute("SELECT 1 FROM slides WHERE slide_id = ?", (i,)).fetchone()]   # 파일이 열려 있어 빼지 못한 것은 건드리지 않는다
     freed = 0
     for folder in list((lib / "_removed").iterdir()) if (lib / "_removed").exists() else []:
         for f in list(folder.iterdir()):
@@ -648,7 +1065,7 @@ def tags_for(cfg, sid, rev, h_full, h_text):
 
 def status(cfg, db, lib):
     skipped = sdb.rescan_usages(db, cfg)
-    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
+    export_or_tell(db, lib)
     print(tr("라이브러리 {0}건, 덱 {1}개 스캔").format(db.execute('SELECT COUNT(*) FROM slides').fetchone()[0], db.execute('SELECT COUNT(*) FROM decks').fetchone()[0]) + (tr(", 건너뜀 {skipped}").format(skipped=skipped) if skipped else ""))
     changed = changed_library(db, lib)
     if changed:
@@ -734,6 +1151,8 @@ def checkin(cfg, db, lib, ids, note, apply, refresh=True, force=()):
 
     force: 내용 해시가 그대로여도 새 Rev 로 올릴 ID (글꼴·색처럼 해시에 잡히지 않는 서식만 고친 경우, 사용자가 직접 지정).
     """
+    if apply:
+        require_ready(db, lib)   # 되돌리지 못한 파일을 '직접 고친 것'으로 잘못 보고 올리지 않게
     changed = [c for c in changed_library(db, lib) if not ids or c[0] in ids]
     for sid in force:
         path = lib / "slides" / f"{sid}.pptx"
@@ -796,6 +1215,8 @@ def find_deck(cfg, db, text):
 
 
 def promote(cfg, db, lib, deck_text, note, apply):
+    if apply:
+        require_ready(db, lib)
     sdb.rescan_usages(db, cfg)
     rel, deck_file = find_deck(cfg, db, deck_text)
     cur = current_hashes(db)
@@ -832,10 +1253,13 @@ def promote(cfg, db, lib, deck_text, note, apply):
     tag_plan = {s["index"]: tags_for(cfg, sid, rev + 1, s["h_full"], s["h_text"]) for s, sid, rev, _ in jobs}
     app, was_running = ri.start_app()
     try:
-        ri.write_tags(app, deck_file, tag_plan)
-        err = ri.verify_tagged(deck_file, before, tag_plan)
+        try:
+            ri.write_tags(app, deck_file, tag_plan)
+            err = ri.verify_tagged(deck_file, before, tag_plan)
+        except Exception as e:
+            err = why(e)
         if err:
-            shutil.copy2(bak, deck_file)
+            put_file(bak, deck_file)
             raise SystemExit(tr("덱 검증 실패 ({err}). 백업으로 되돌렸습니다.").format(err=err))
         ri.TMP.mkdir(parents=True, exist_ok=True)
         work = ri.TMP / "promote_src.pptx"
@@ -940,7 +1364,7 @@ def replace_live(pres, jobs, tags=None):
                 pass
 
 
-USAGE_ROWS = """SELECT u.deck_path, u.slide_index, u.slide_id, u.rev, s.current_rev, u.state, s.title, d.updatable, u.h_text
+USAGE_ROWS = """SELECT u.deck_path, u.slide_index, u.slide_id, u.rev, s.current_rev, u.state, s.title, d.updatable, u.h_text, u.h_full
                 FROM usages u JOIN slides s ON s.slide_id = u.slide_id JOIN decks d ON d.path = u.deck_path"""
 
 
@@ -1052,8 +1476,9 @@ def replace_rows(cfg, db, lib, rows, apply, rev=None):
                 else:
                     tmp, seen = working_copy(deck_file)
                 before = scan_deck(tmp)["slides"]
-                # 마지막 스캔 뒤에 덱이 바뀌었으면 번호가 어긋났을 수 있다. 엉뚱한 슬라이드를 바꾸지 않도록 건너뛴다
-                if any(r[1] > len(before) or before[r[1] - 1]["h_text"] != r[8] for r in items):
+                # 마지막 스캔 뒤에 덱이 바뀌었으면 번호가 어긋났을 수 있다. 엉뚱한 슬라이드를 바꾸지 않도록 건너뛴다.
+                # 글은 그대로이고 배치·서식만 고친 것도 바뀐 것이다 (그냥 바꾸면 고친 것이 사라진다는 말 없이 사라진다)
+                if any(r[1] > len(before) or (before[r[1] - 1]["h_text"], before[r[1] - 1]["h_full"]) != (r[8], r[9]) for r in items):
                     print(tr("\n{0}: 마지막 스캔 뒤에 덱이 바뀌어 건너뜀. [다시 스캔] 후 다시 해 주세요").format(sdb.short(cfg, deck)))
                     continue
                 to = {r[2]: rev or cur[r[2]][0] for r in items}   # 슬라이드 → 넣을 Rev
@@ -1147,7 +1572,10 @@ def delete_from_deck(cfg, db, lib, deck, indexes, apply):
         links = internal_links(snap)
     else:
         row = db.execute("SELECT mtime, size FROM decks WHERE path = ?", (deck,)).fetchone()
-        st = deck_file.stat()
+        try:
+            st = deck_file.stat()
+        except OSError:   # 그 사이에 옮기거나 지웠다
+            raise SystemExit(changed)
         if not row or (row[0], row[1]) != (st.st_mtime, st.st_size):   # 번호가 어긋났을 수 있다
             raise SystemExit(changed)
         try:
@@ -1182,7 +1610,7 @@ def delete_from_deck(cfg, db, lib, deck, indexes, apply):
         db.commit()
         print(tr("\n{0}: {1}장을 지웠습니다 — PowerPoint 에 열린 문서에서 지웠습니다. 저장은 PowerPoint 가 합니다 (되돌리려면 PowerPoint 에서 Ctrl+Z. 지우기 전 상태의 백업: {bak})").format(sdb.short(cfg, deck), len(indexes), bak=bak))
         sdb.rescan_usages(db, cfg)
-        sdb.export_where_used(db, lib / tr("사용처.xlsx"))
+        export_or_tell(db, lib)
         return
     if is_open(deck_file, open_in_powerpoint()):
         raise SystemExit(tr("덱이 다른 곳에서 열려 있거나 PowerPoint 가 응답하지 않습니다. 잠시 뒤 다시 해 주세요."))
@@ -1211,7 +1639,7 @@ def delete_from_deck(cfg, db, lib, deck, indexes, apply):
     db.commit()
     print(tr("\n{0}: {1}장을 지웠습니다 (백업: {bak})").format(sdb.short(cfg, deck), len(indexes), bak=bak))
     sdb.rescan_usages(db, cfg)   # 뒤 장의 번호가 당겨졌으므로 덱을 다시 읽는다
-    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
+    export_or_tell(db, lib)
 
 
 # ---------- remove: 라이브러리에서 제외 ----------
@@ -1224,6 +1652,7 @@ def remove(cfg, db, lib, ids, apply, reason="manual", action="제외", notes=Non
     reason = "duplicate": 같은 내용이 다른 ID 로 이미 있어 뺀 것 (drop_duplicates). 그 내용은 남긴 ID 로 계속 알아본다.
     reason = "aged": 오래 안 써서 자동으로 뺀 것. 뺀 날 이전의 덱에서는 다시 등록하지 않지만, 그 뒤의 새 덱에 나타나면 다시 등록한다.
     action, notes: 작업 기록에 남길 이름과 ID 별 덧붙일 말.
+    반환: 실제로 뺀 ID 목록 (파일이 열려 있는 것은 건너뛰고, 그 슬라이드의 파일과 기록은 그대로 둔다).
     """
     rows = {r[0]: r for r in db.execute("SELECT slide_id, prefix, seq, title, current_rev FROM slides")}
     unknown = [i for i in ids if i not in rows]
@@ -1234,7 +1663,8 @@ def remove(cfg, db, lib, ids, apply, reason="manual", action="제외", notes=Non
         print(tr("  {sid}  Rev {0}  {1}   (사용처 {2}건, 덱 {3}개)").format(rows[sid][4], rows[sid][3][:40], n[0], n[1], sid=sid))
     if not apply:
         print(tr("\n--apply 를 붙이면 위 슬라이드를 라이브러리에서 뺍니다. 파일은 _removed 폴더에 보관하고, 덱은 그대로 둡니다."))
-        return
+        return []
+    gone = []
     dest = lib / "_removed" / time.strftime("%Y%m%d_%H%M%S")
     dest.mkdir(parents=True, exist_ok=True)   # 같은 초에 두 번 제외해도 되게
     opened = open_in_powerpoint()
@@ -1243,28 +1673,46 @@ def remove(cfg, db, lib, ids, apply, reason="manual", action="제외", notes=Non
         if any(is_open(f, opened) for f in files if f.suffix == ".pptx"):
             print(tr("  {sid}: PowerPoint 에서 열려 있어 건너뜀").format(sid=sid))
             continue
-        for f in files:
-            if f.exists():
-                shutil.move(str(f), str(dest / f.name))
-        for f in (lib / "thumbs" / "_history").glob(f"{sid}_r*.png"):   # 이전 Rev 의 그림은 다시 만들 수 있으므로 보관하지 않는다
-            f.unlink()
         # 되살릴 때 대장에 다시 넣을 기록을 파일 옆에 남긴다
         record = {t: [list(r) for r in db.execute(f"SELECT * FROM {t} WHERE slide_id = ?", (sid,))]
                   for t in ("slides", "revisions", "rev_alias")}
-        (dest / f"{sid}.json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
         _, prefix, seq, title, rev = rows[sid]
-        # 번호를 다시 쓰지 않도록 뺀 ID 를 남겨 둔다
-        db.execute("INSERT OR REPLACE INTO removed (slide_id, prefix, seq, title, removed_at, reason) VALUES (?,?,?,?,?,?)",
-                   (sid, prefix, seq, title, sdb.now(), reason))
-        # 제외한 슬라이드의 내용을 적어 둔다. 직접 뺀 것은 스캔 때 다시 등록하지 않는 데 쓰고,
-        # 완전히 삭제한 뒤에도 "예전에 제외한 것"임을 알아보는 데 쓴다
-        db.execute("INSERT OR REPLACE INTO ignored SELECT h_text, slide_id FROM revisions WHERE slide_id = ?", (sid,))
-        for t in ("slides", "revisions", "usages", "rev_alias"):
-            db.execute(f"DELETE FROM {t} WHERE slide_id = ?", (sid,))
-        sdb.log(db, action, slide_id=sid, detail=tr("Rev {rev}, 파일 보관 {dest}").format(rev=rev, dest=dest) + (f". {notes[sid]}" if notes and sid in notes else ""))
-        db.commit()
-    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
-    print(tr("\n제외 완료. 파일 보관 위치: {dest}").format(dest=dest))
+        moves = None
+        try:   # 기록을 먼저 쓰고 파일을 옮긴 뒤 대장을 고친다. 중간에 실패하면 모두 되돌려, 파일은 없는데 대장에는 남는 일이 없게 한다
+            moves = Moves(lib, db)
+            moves.making(dest / f"{sid}.json")
+            (dest / f"{sid}.json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+            for f in files:
+                if f.exists():
+                    moves.move(f, dest / f.name)
+            # 번호를 다시 쓰지 않도록 뺀 ID 를 남겨 둔다
+            db.execute("INSERT OR REPLACE INTO removed (slide_id, prefix, seq, title, removed_at, reason) VALUES (?,?,?,?,?,?)",
+                       (sid, prefix, seq, title, sdb.now(), reason))
+            # 제외한 슬라이드의 내용을 적어 둔다. 직접 뺀 것은 스캔 때 다시 등록하지 않는 데 쓰고,
+            # 완전히 삭제한 뒤에도 "예전에 제외한 것"임을 알아보는 데 쓴다
+            db.execute("INSERT OR REPLACE INTO ignored SELECT h_text, slide_id FROM revisions WHERE slide_id = ?", (sid,))
+            for t in ("slides", "revisions", "usages", "rev_alias"):
+                db.execute(f"DELETE FROM {t} WHERE slide_id = ?", (sid,))
+            sdb.log(db, action, slide_id=sid, detail=tr("Rev {rev}, 파일 보관 {dest}").format(rev=rev, dest=dest) + (f". {notes[sid]}" if notes and sid in notes else ""))
+            moves.confirm(db)
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            stuck = moves.undo() if moves else ""
+            print(tr("  {sid}: 파일을 옮기지 못해 건너뜀 ({0})").format(why(e), sid=sid) + (f". {stuck}" if stuck else ""))
+            continue
+        moves.finish()
+        gone.append(sid)
+        for f in (lib / "thumbs" / "_history").glob(f"{sid}_r*.png"):   # 이전 Rev 의 그림은 다시 만들 수 있으므로 보관하지 않는다
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    drop_if_empty(dest)
+    export_or_tell(db, lib)
+    if gone:
+        print(tr("\n제외 완료. 파일 보관 위치: {dest}").format(dest=dest))
+    return gone
 
 
 def drop_duplicates(cfg, db, lib, pairs, apply):
@@ -1278,7 +1726,7 @@ def drop_duplicates(cfg, db, lib, pairs, apply):
     for sid, h in db.execute("SELECT slide_id, h_full FROM revisions"):
         revs.setdefault(sid, set()).add(h)
     alive = {s for (s,) in db.execute("SELECT slide_id FROM slides")}
-    used = {s for (s,) in db.execute("SELECT DISTINCT slide_id FROM usages")}
+    used = {s for (s,) in db.execute("SELECT slide_id FROM usages UNION SELECT slide_id FROM unread_usages")}
     todo, notes = [], {}
     for keep, drop in pairs:
         why = (tr("남길 ID 가 없음") if keep not in alive else tr("지울 ID 가 없음") if drop not in alive
@@ -1301,8 +1749,7 @@ def drop_duplicates(cfg, db, lib, pairs, apply):
         memo = memo_k if not memo_d or memo_d in memo_k else (memo_k + "\n" + memo_d).strip()
         db.execute("UPDATE slides SET keywords = ?, memo = ? WHERE slide_id = ?", (", ".join(words) or None, memo or None, keep))
     db.commit()
-    remove(cfg, db, lib, [d for _, d in todo], True, reason="duplicate", action="중복 정리", notes=notes)
-    return [d for _, d in todo]
+    return remove(cfg, db, lib, [d for _, d in todo], True, reason="duplicate", action="중복 정리", notes=notes)
 
 
 def removed_list(db, lib):
@@ -1335,32 +1782,44 @@ def restore(cfg, db, lib, ids, apply):
     if not apply:
         print(tr("\n--apply 를 붙이면 위 슬라이드를 라이브러리로 되살립니다."))
         return
+    done = 0
     for sid, folder in todo:
         record = json.loads((folder / f"{sid}.json").read_text(encoding="utf-8"))
-        for f in folder.glob(f"{sid}*"):
-            if f.suffix == ".png":
-                shutil.move(str(f), str(lib / "thumbs" / f.name))
-            elif f.name == f"{sid}.pptx":
-                shutil.move(str(f), str(lib / "slides" / f.name))
-            elif f.suffix == ".pptx":
-                shutil.move(str(f), str(lib / "slides" / "_history" / f.name))
-        for t in ("slides", "revisions"):
-            for row in record[t]:
-                # 제외한 뒤에 대장에 열이 추가됐을 수 있으므로 열 이름을 적어서 넣는다 (추가된 열은 맨 뒤에 붙는다)
-                cols = [c[1] for c in db.execute(f"PRAGMA table_info({t})")][:len(row)]
-                db.execute(f"INSERT INTO {t} ({','.join(cols)}) VALUES ({','.join('?' * len(row))})", row)
-        for row in record.get("rev_alias", []):
-            db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", row)
-        db.execute("UPDATE slides SET category = prefix WHERE category IS NULL")
-        db.execute("DELETE FROM removed WHERE slide_id = ?", (sid,))
-        db.execute("DELETE FROM ignored WHERE slide_id = ?", (sid,))
-        (folder / f"{sid}.json").unlink()
+        moves = None
+        try:   # 한 파일이라도 옮기지 못하면 모두 되돌린다 (반만 되살아나면 다시 되살릴 수도 없다)
+            moves = Moves(lib, db)
+            for f in list(folder.glob(f"{sid}*")):
+                if f.suffix == ".png":
+                    moves.move(f, lib / "thumbs" / f.name)
+                elif f.name == f"{sid}.pptx":
+                    moves.move(f, lib / "slides" / f.name)
+                elif f.suffix == ".pptx":
+                    moves.move(f, lib / "slides" / "_history" / f.name)
+            moves.drop(folder / f"{sid}.json")
+            for t in ("slides", "revisions"):
+                for row in record[t]:
+                    # 제외한 뒤에 대장에 열이 추가됐을 수 있으므로 열 이름을 적어서 넣는다 (추가된 열은 맨 뒤에 붙는다)
+                    cols = [c[1] for c in db.execute(f"PRAGMA table_info({t})")][:len(row)]
+                    db.execute(f"INSERT INTO {t} ({','.join(cols)}) VALUES ({','.join('?' * len(row))})", row)
+            for row in record.get("rev_alias", []):
+                db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", row)
+            db.execute("UPDATE slides SET category = prefix WHERE category IS NULL")
+            db.execute("DELETE FROM removed WHERE slide_id = ?", (sid,))
+            db.execute("DELETE FROM ignored WHERE slide_id = ?", (sid,))
+            sdb.log(db, "되살림", slide_id=sid)
+            moves.confirm(db)
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            stuck = moves.undo() if moves else ""
+            print(tr("  {sid}: 파일을 옮기지 못해 건너뜀 ({0})").format(why(e), sid=sid) + (f". {stuck}" if stuck else ""))
+            continue
+        moves.finish()
         drop_if_empty(folder)
-        sdb.log(db, "되살림", slide_id=sid)
-        db.commit()
+        done += 1
     sdb.rescan_usages(db, cfg)   # 사용처 기록은 지워졌으므로 다시 스캔해서 채운다
-    sdb.export_where_used(db, lib / tr("사용처.xlsx"))
-    print(tr("\n되살림 {0}건 완료").format(len(todo)))
+    export_or_tell(db, lib)
+    print(tr("\n되살림 {0}건 완료").format(done))
 
 
 def main():
@@ -1395,6 +1854,7 @@ def main():
     cfg = sdb.load_config()
     lib = Path(cfg["library_root"])
     db = sdb.connect(cfg)
+    recover_moves(db, Path(cfg["library_root"]))
     if a.cmd == "status":
         status(cfg, db, lib)
     elif a.cmd == "checkin":
