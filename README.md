@@ -34,7 +34,7 @@ Get `SlideLib.exe` from the [Releases](https://github.com/system07uk/SlideLib/re
 - Requires **Windows** and **desktop PowerPoint** (PowerPoint is used to extract slides, replace them, and render thumbnails).
 - The exe is not code-signed, so Windows SmartScreen may warn on first run ("More info" → "Run anyway").
 - **The interface is available in English and Korean.** It starts in the Windows display language. To change it, use `⋯` → `Language · 언어` in the main window, or the button at the bottom left of the setup wizard; the program restarts in the new language.
-- Slide content never leaves your PC. The only network access is a one-time download of a small embedding model (about 120 MB, from Hugging Face) when you press the "get model" button; the program works without it.
+- Slide content never leaves your PC. The only network access is a one-time download of a small embedding model (about 135 MB, from Hugging Face) when you press the "get model" button; the program works without it.
 - It is a personal tool. Try it on copies before using it on decks that matter.
 
 To run from source: `pip install -r requirements.txt`, then `python slidelib_app.py` (Python 3.12 or later).
@@ -94,7 +94,7 @@ exe 하나로 묶으려면 `SlideLib exe 만들기.bat` 을 실행합니다 (`di
 | 슬라이드 원본·썸네일·대장 | 마법사에서 고른 라이브러리 폴더 (`slides`, `thumbs`, `_index`) |
 | 임베딩 모델 (선택) | `%LOCALAPPDATA%\SlideLib\models` |
 
-슬라이드의 내용은 PC 밖으로 보내지 않습니다. 인터넷에 접속하는 것은 [모델 받기]를 눌렀을 때 임베딩 모델(약 120MB)을 Hugging Face 에서 내려받는 한 번뿐입니다. 모델이 없어도 글자 유사도만으로 동작합니다.
+슬라이드의 내용은 PC 밖으로 보내지 않습니다. 인터넷에 접속하는 것은 [모델 받기]를 눌렀을 때 임베딩 모델(약 135MB)을 Hugging Face 에서 내려받는 한 번뿐입니다. 모델이 없어도 글자 유사도만으로 동작합니다.
 
 ## 알아 둘 것
 

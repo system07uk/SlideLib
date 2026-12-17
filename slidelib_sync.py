@@ -1700,7 +1700,7 @@ def merge_slides(cfg, db, target, order):
         _, _, h_full, h_text, first_seen, deck, index, file, note = revs[(sid, rev)]
         kept = f"slides/{target}.pptx" if n == total else (f"slides/_history/{target}_r{n}.pptx" if old_file(sid, rev).exists() else None)
         if (sid, rev) != (target, n):
-            note = f"{note or ''} · 합치기 전 {sid} r{rev}".strip(" ·")
+            note = (f"{note or ''} · " + tr("합치기 전 {sid} r{rev}").format(sid=sid, rev=rev)).strip(" ·")
         db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)", (target, n, h_full, h_text, first_seen, deck, index, kept, note))
     for h_full, h_text, sid, rev in aliases:
         db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", (h_full, h_text, target, new_rev[(sid, rev)]))
@@ -1795,7 +1795,7 @@ def reorder_revisions(cfg, db, sid, order):
         h_full, h_text, first_seen, deck, index, file, note = revs[rev]
         kept = f"slides/{sid}.pptx" if n == total else (f"slides/_history/{sid}_r{n}.pptx" if old_file(rev).exists() else None)
         if rev != n:
-            note = f"{note or ''} · r{rev} 에서 번호 조정".strip(" ·")
+            note = (f"{note or ''} · " + tr("r{rev} 에서 번호 조정").format(rev=rev)).strip(" ·")
         db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)", (sid, n, h_full, h_text, first_seen, deck, index, kept, note))
     for h_full, h_text, rev in aliases:
         db.execute("INSERT OR REPLACE INTO rev_alias VALUES (?,?,?,?)", (h_full, h_text, sid, new_rev[rev]))

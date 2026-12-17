@@ -995,7 +995,7 @@ def prune_storage(cfg, db, lib, apply=True, days=None, by_date=None):
         ids = [c["what"] for c in cands if id(c) in picked and c["kind"] == "제외 보관"]
         if ids:
             purge(db, lib, ids)   # 제외한 사실과 내용은 계속 기억한다 (번호 재사용·재등록 방지)
-        text = " / ".join(f"{tr('기한 지남') if why == 'by_date' else tr('한도 맞춤')}: " + ", ".join(tr("{k} {0}개 {1:.0f}MB").format(v[0], v[1] / 1e6, k=k) for k, v in out[why].items() if v[0])
+        text = " / ".join(f"{tr('기한 지남') if why == 'by_date' else tr('한도 맞춤')}: " + ", ".join(tr("{k} {0}개 {1:.0f}MB").format(v[0], v[1] / 1e6, k=tr(k)) for k, v in out[why].items() if v[0])
                           for why in ("by_date", "by_limit") if any(v[0] for v in out[why].values()))
         sdb.log(db, "보관 정리", detail=text + f" → {remaining / 1e9:.2f}GB" + (tr(" (한도 {0:g}GB)").format(limit / 1e9) if limit else ""))
         db.commit()
@@ -1008,7 +1008,7 @@ def prune_text(r):
     """prune_storage 의 결과를 한 줄로."""
     parts = []
     for why, label in (("by_date", tr("기한 지남")), ("by_limit", tr("한도 맞춤"))):
-        items = [tr("{k} {n}개").format(k=k, n=n) + (f"({v / 1e6:.0f}MB)" if v else tr(" → 제외 보관")) for k, (n, v) in r[why].items() if n]
+        items = [tr("{k} {n}개").format(k=tr(k), n=n) + (f"({v / 1e6:.0f}MB)" if v else tr(" → 제외 보관")) for k, (n, v) in r[why].items() if n]
         if items:
             parts.append(f"{label}: " + ", ".join(items))
     return " / ".join(parts)
@@ -1440,7 +1440,7 @@ def replace_rows(cfg, db, lib, rows, apply, rev=None):
                 missing.add(sid)
             elif zoom_in(src):
                 warn += tr("  ※ 확대/축소(Zoom) 포함: Zoom 이 가리키는 슬라이드가 이 덱에 없으면 PowerPoint 가 끊어 교체되지 않습니다")
-            print(f"   #{idx:<3} {sid}  r{old} → r{to}  {title[:36]}{warn}")
+            print(f"   #{idx:<3} {sid}  r{old} → r{to}  {sdb.shown_title(title)[:36]}{warn}")
     if not apply:
         if all(r[2] in missing for r in rows):
             print(tr("\n바꿀 수 있는 슬라이드가 없습니다."))
@@ -1588,7 +1588,7 @@ def delete_from_deck(cfg, db, lib, deck, indexes, apply):
     for i in indexes:
         sid = db.execute("SELECT slide_id FROM usages WHERE deck_path = ? AND slide_index = ?", (deck, i)).fetchone()
         warn = tr("  ※ {0}번 슬라이드에서 이 장으로 가는 링크가 끊어집니다").format(', '.join(map(str, links[i]))) if i in links else ""
-        print(f"   #{i:<3} {(sid[0] if sid else tr('라이브러리에 없음')):<14} {(slides[i].get('title') or '(제목없음)')[:36]}{warn}")
+        print(f"   #{i:<3} {(sid[0] if sid else tr('라이브러리에 없음')):<14} {sdb.shown_title(slides[i].get('title') or '(제목없음)')[:36]}{warn}")
     if not apply:
         print(tr("\n--apply 를 붙이면 덱을 백업한 뒤 지웁니다. 라이브러리의 슬라이드는 그대로입니다."))
         return
@@ -1660,7 +1660,7 @@ def remove(cfg, db, lib, ids, apply, reason="manual", action="제외", notes=Non
         raise SystemExit(tr("라이브러리에 없는 ID 입니다: {unknown}").format(unknown=unknown))
     for sid in ids:
         n = db.execute("SELECT COUNT(*), COUNT(DISTINCT deck_path) FROM usages WHERE slide_id = ?", (sid,)).fetchone()
-        print(tr("  {sid}  Rev {0}  {1}   (사용처 {2}건, 덱 {3}개)").format(rows[sid][4], rows[sid][3][:40], n[0], n[1], sid=sid))
+        print(tr("  {sid}  Rev {0}  {1}   (사용처 {2}건, 덱 {3}개)").format(rows[sid][4], sdb.shown_title(rows[sid][3])[:40], n[0], n[1], sid=sid))
     if not apply:
         print(tr("\n--apply 를 붙이면 위 슬라이드를 라이브러리에서 뺍니다. 파일은 _removed 폴더에 보관하고, 덱은 그대로 둡니다."))
         return []
@@ -1774,7 +1774,7 @@ def restore(cfg, db, lib, ids, apply):
         elif (lib / "slides" / f"{sid}.pptx").exists() or db.execute("SELECT 1 FROM slides WHERE slide_id = ?", (sid,)).fetchone():
             print(tr("  {sid}: 같은 ID 가 이미 라이브러리에 있음").format(sid=sid))
         else:
-            print(tr("  {sid}  {0}   (제외한 때 {1})").format(known[sid][1][:40], known[sid][2], sid=sid))
+            print(tr("  {sid}  {0}   (제외한 때 {1})").format(sdb.shown_title(known[sid][1])[:40], known[sid][2], sid=sid))
             todo.append((sid, known[sid][3]))
     if not todo:
         print(tr("되살릴 슬라이드가 없습니다."))

@@ -27,7 +27,7 @@ from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter,
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
                                QScrollArea,
                                QHBoxLayout, QHeaderView, QInputDialog, QProgressBar,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
+                               QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
                                QPushButton, QSizePolicy, QSlider, QSpinBox, QSplitter, QStyle, QStyledItemDelegate, QStyleFactory, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget,
                                QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWizard, QWizardPage)
 
@@ -68,8 +68,8 @@ THEMES = {
     # 라이브러리 탭의 가운데 (썸네일 칸)
     "center": ("#d5d9e0", "#4a4a4a"), "center_text": ("#3a4354", "#d0d0d0"), "center_muted": ("#5d6778", "#b4b4b4"),
     "bar": ("#e6e9ee", "#333333"), "bar_line": ("#c5cad3", "#1c1c1c"),
-    "cell": ("#eef0f3", "#6e6e6e"), "cell_pick": ("#bdd5f7", "#a9a9a9"), "cell_edge": ("#bfc5cf", "#2a2a2a"), "cell_ink": ("#1b2330", "#141414"),
-    "cell_num": ("#a9b1be", "#8a8a8a"), "cell_pick_num": ("#6f8fc0", "#c6c6c6"), "thumb_edge": ("#8f98a8", "#1c1c1c"), "cell_empty": ("#d0d5dd", "#5c5c5c"),
+    "cell": ("#eef0f3", "#868686"), "cell_pick": ("#bdd5f7", "#a9a9a9"), "cell_edge": ("#bfc5cf", "#2a2a2a"), "cell_ink": ("#1b2330", "#141414"),
+    "cell_num": ("#a9b1be", "#b2b2b2"), "cell_pick_num": ("#6f8fc0", "#c6c6c6"), "thumb_edge": ("#8f98a8", "#1c1c1c"), "cell_empty": ("#d0d5dd", "#5c5c5c"),
     "scroll": ("#dfe2e8", "#2a2a2a"), "scroll_handle": ("#a9b1be", "#6a6a6a"),
 }
 STATE_THEMES = {   # 상태 글자색과 그 옅은 바탕: (밝은 화면, 어두운 화면)
@@ -446,6 +446,97 @@ def captured(fn, *args):
     return buf.getvalue()
 
 
+class WrapRow(QLayout):
+    """단추를 한 줄로 놓다가, 자리가 모자라면 다음 줄로 넘기는 배치. QHBoxLayout 은 모자라면 칸을 억지로 넓히거나 잘리게 둔다
+    (영어는 같은 단추도 글이 길다). 한 줄에 다 들어갈 때의 모습은 QHBoxLayout 과 같다: gap() 자리를 벌리고, stretch 를 준 것은 늘린다."""
+
+    def __init__(self, spacing=6):
+        super().__init__()
+        self.items, self.grow, self.split = [], None, None   # 들어 있는 것, 남는 자리를 채울 위젯, 벌릴 자리(이 차례의 앞)
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(spacing)
+
+    def addItem(self, item):
+        self.items.append(item)
+        self.invalidate()
+
+    def add(self, *widgets):
+        for w in widgets:
+            self.addWidget(w)
+
+    def insertWidget(self, index, widget, stretch=0):
+        self.addWidget(widget)
+        self.items.insert(index, self.items.pop())
+        if stretch:
+            self.grow = widget
+        self.invalidate()
+
+    def gap(self):
+        self.split = len(self.items)
+
+    def count(self):
+        return len(self.items)
+
+    def itemAt(self, i):
+        return self.items[i] if 0 <= i < len(self.items) else None
+
+    def takeAt(self, i):
+        return self.items.pop(i) if 0 <= i < len(self.items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self.arrange(QRect(0, 0, width, 0), False)
+
+    def minimumSize(self):
+        sizes = [i.minimumSize() for i in self.items if not i.isEmpty()]
+        m = self.contentsMargins()
+        return QSize(max((s.width() for s in sizes), default=0) + m.left() + m.right(), max((s.height() for s in sizes), default=0) + m.top() + m.bottom())
+
+    def sizeHint(self):
+        sizes = [i.sizeHint() for i in self.items if not i.isEmpty()]
+        m = self.contentsMargins()
+        return QSize(sum(s.width() for s in sizes) + self.spacing() * max(0, len(sizes) - 1) + m.left() + m.right(),
+                     max((s.height() for s in sizes), default=0) + m.top() + m.bottom())
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self.arrange(rect, True)
+
+    def arrange(self, rect, place):
+        """rect 안에 놓는다 (place=False 면 높이만 잰다). 반환: 쓰는 높이"""
+        m, gap = self.contentsMargins(), self.spacing()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        shown = [(k, i, i.sizeHint()) for k, i in enumerate(self.items) if not i.isEmpty()]
+        rows, used = [[]], 0
+        for k, item, size in shown:
+            if rows[-1] and used + gap + size.width() > area.width():
+                rows.append([])
+                used = 0
+            used += size.width() + (gap if rows[-1] else 0)
+            rows[-1].append((k, item, size))
+        y = area.y()
+        for row in rows:
+            height = max((s.height() for *_, s in row), default=0)
+            extra = max(0, area.width() - sum(s.width() for *_, s in row) - gap * max(0, len(row) - 1))
+            x = area.x()
+            for k, item, size in row:
+                width = min(size.width(), area.width())
+                if self.grow is not None and item.widget() is self.grow:
+                    width, extra = width + extra, 0
+                elif self.split is not None and k >= self.split and len(rows) == 1 and extra:
+                    x, extra = x + extra, 0
+                if place:
+                    item.setGeometry(QRect(x, y + (height - size.height()) // 2, width, size.height()))
+                x += width + gap
+            y += height + gap
+        return y - gap - area.y() + m.top() + m.bottom() if shown else 0
+
+
 class ClickLabel(QLabel):
     """누를 수 있는 그림 칸."""
     clicked = Signal()
@@ -506,9 +597,12 @@ def table(headers, widths):
     return t
 
 
-def shown_title(title):
-    """대장의 제목을 화면에 보일 모습으로. 제목이 없는 장의 '(제목없음)' 은 대장에 한국어로 적혀 있어 영어 화면이면 바꿔 보인다."""
-    return title.replace("(제목없음)", tr("(제목없음)"), 1) if title and i18n.LANG != "ko" else title
+def folder_word(updatable):
+    """덱이 든 폴더를 나타내는 말: 교체 대상 폴더인가."""
+    return tr("대상") if updatable else "제외" if i18n.LANG == "ko" else tr("읽기 전용")   # '제외' 의 영어는 '빼기'라 여기에 쓸 수 없다
+
+
+shown_title = sdb.shown_title
 
 
 def fill(t, rows, state_col=None):
@@ -538,10 +632,15 @@ class Main(QMainWindow):
         self.db = sdb.connect(self.cfg)
         slidelib.recover_moves(self.db, self.lib)   # 지난번에 파일을 옮기다 꺼졌으면 마무리한다
         self.settings_path = self.lib / "_index" / "app_settings.json"
-        self.settings = json.loads(self.settings_path.read_text(encoding="utf-8")) if self.settings_path.exists() else {}
+        self.settings = sdb.read_json(self.settings_path)
         self.theme = self.settings.get("theme") if self.settings.get("theme") in ("light", "dark") else "auto"   # 화면 색: ⋯ 메뉴에서 고른다
         if THEME_FIXED is None:
             set_theme(QApplication.instance(), self.theme)
+        self.keep_outline = False   # 덱 빌더의 구성안을 적어 두는가 (켜면서 되돌려 놓은 뒤부터)
+        self.outline_timer = QTimer(self)
+        self.outline_timer.setSingleShot(True)
+        self.outline_timer.setInterval(300)
+        self.outline_timer.timeout.connect(self.write_outline)
         self.tasks = []
         self.slides, self.texts, self.icons = {}, {}, {}
         self.deck_names, self.deck_stats, self.icon_stamp = {}, [], {}
@@ -600,7 +699,7 @@ class Main(QMainWindow):
         self.b_more.setToolTip(tr("제외한 슬라이드, 사용처 엑셀, 라이브러리 폴더, 덱이 바뀌었는지 다시 확인"))
         more = QMenu(self.b_more)
         more.addAction(tr("제외한 슬라이드…"), self.open_removed)
-        more.addAction(tr("사용처 엑셀 열기"), lambda: os.startfile(self.lib / tr("사용처.xlsx")))
+        more.addAction(tr("사용처 엑셀 열기"), self.open_where_used)
         more.addAction(tr("라이브러리 폴더 열기"), lambda: os.startfile(self.lib / "slides"))
         more.addSeparator()
         self.act_check = more.addAction(tr("덱이 바뀌었는지 다시 확인"), self.auto_check)
@@ -674,6 +773,7 @@ class Main(QMainWindow):
         for key, fn in (("Ctrl+F", self.focus_search), ("F5", lambda: self.rescan()), ("Ctrl+D", self.toggle_favorite), ("F2", self.edit_notes)):
             QShortcut(QKeySequence(key), self).activated.connect(fn)   # 목록 안에서의 키(Space, Enter, Del, Ctrl+C)는 eventFilter 가 받는다
         self.reload()
+        self.restore_outline()   # 지난번에 짜던 구성안
         if self.AUTO_CHECK:
             self.check_timer.start()   # 창이 뜬 뒤 잠시 있다가 확인한다
 
@@ -1368,16 +1468,13 @@ class Main(QMainWindow):
                              "목록에서 오른쪽 클릭 → [비슷한 슬라이드 보기]로도 됩니다."))
         b_similar.setEnabled(sim.np is not None)
         b_similar.clicked.connect(lambda: self.show_similar())
-        chips = QHBoxLayout()
-        chips.setSpacing(6)
+        chips = WrapRow()
         chips.addWidget(self.b_fav)
         chips.addWidget(self.b_category)
         chips.addWidget(self.b_notes)
-        chips.addStretch()
-        chips2 = QHBoxLayout()   # 둘째 줄: 이야기에서의 역할, 비슷한 슬라이드
-        chips2.setSpacing(6)
+        chips2 = WrapRow()   # 둘째 줄: 이야기에서의 역할, 비슷한 슬라이드
         chips2.addWidget(self.b_role)
-        chips2.addStretch()
+        chips2.gap()
         chips2.addWidget(b_similar)
         # 쓰기: 고른 슬라이드를 덱에 넣는다. 가장 자주 쓰는 [열린 덱에 넣기]만 진하게
         self.b_add = QPushButton(tr("덱 빌더에 추가"))
@@ -1387,7 +1484,7 @@ class Main(QMainWindow):
         b_open = QPushButton(tr("원본 열기"))
         b_open.setToolTip(tr("라이브러리의 원본 파일(1장짜리 PPT)을 PowerPoint 로 엽니다."))
         b_open.clicked.connect(self.open_original)
-        self.use_row = QHBoxLayout()
+        self.use_row = WrapRow()
         self.use_row.addWidget(self.b_add)
         self.use_row.addWidget(b_open)
         self.use_note = QVBoxLayout()    # 넓은 창일 때 '넣을 곳' 안내가 오는 곳
@@ -1414,8 +1511,9 @@ class Main(QMainWindow):
         rev_title = QLabel(tr("개정 이력"))
         rev_title.setObjectName("h2")
         rev_title.setToolTip(tr("줄을 누르면 그 Rev 의 그림, 더블클릭하면 그 Rev 의 파일을 엽니다. 오른쪽 클릭 = 그 Rev 로 할 수 있는 일"))
-        rev_head = QHBoxLayout()
-        rev_head.addWidget(rev_title, 1)
+        rev_head = WrapRow()
+        rev_head.addWidget(rev_title)
+        rev_head.gap()
         rev_head.addWidget(b_cmp_rev)
         rev_head.addWidget(b_lineage)
         rev_head.addWidget(b_rev_more)
@@ -1435,6 +1533,8 @@ class Main(QMainWindow):
         self.d_usage.customContextMenuRequested.connect(
             lambda pos: self.d_usage.rowAt(pos.y()) >= 0 and self.usage_menu(self.d_usage.rowAt(pos.y())).exec(self.d_usage.viewport().mapToGlobal(pos)))
         self.d_usage.itemSelectionChanged.connect(self.show_swap)
+        words = [folder_word(True), folder_word(False), tr("폴더")]
+        self.d_usage.setColumnWidth(4, max(44, max(self.d_usage.fontMetrics().horizontalAdvance(x) for x in words) + 18))
         for t in (self.d_revs, self.d_usage):   # 이 두 표는 바탕색이 뜻을 가지므로(이 덱에 든 Rev, 교체 대상) 줄무늬를 넣지 않는다
             t.setAlternatingRowColors(False)
         self.usage_rows = []
@@ -1449,10 +1549,9 @@ class Main(QMainWindow):
         self.b_replace.setToolTip(tr("사용처 표에서 고른 덱의 이 슬라이드를 라이브러리 최신으로 바꿉니다. 바꾸기 전과 후를 먼저 보여 주고 확인을 받습니다.\n"
                                   "PowerPoint 에 열려 있는 덱은 닫지 않고 열린 문서에서 바꿉니다."))
         self.b_replace.clicked.connect(lambda: self.replace_selected())
-        usage_buttons = QHBoxLayout()
-        usage_buttons.addWidget(b_stale)
-        usage_buttons.addWidget(b_cmp_use)
-        usage_buttons.addWidget(self.b_replace, 1)
+        usage_buttons = WrapRow()
+        usage_buttons.add(b_stale, b_cmp_use, self.b_replace)
+        usage_buttons.grow = self.b_replace
         # 교체할지 판단: 사용처에서 고른 덱의 지금 모습 ↔ 교체 후. 고른 것이 없으면 이 슬라이드의 글을 보인다
         self.swap_now, self.swap_new = Thumb(210), Thumb(210)
         for t in (self.swap_now, self.swap_new):
@@ -1487,11 +1586,11 @@ class Main(QMainWindow):
         b_remove.setObjectName("danger")
         b_remove.setToolTip(tr("고른 슬라이드를 라이브러리에서 뺍니다 (파일은 제외 보관으로 옮기고, 덱은 건드리지 않습니다)."))
         b_remove.clicked.connect(self.remove_selected)
-        manage = QHBoxLayout()
+        manage = WrapRow()
         manage_label = QLabel(tr("라이브러리 관리"))
         manage_label.setObjectName("muted")
         manage.addWidget(manage_label)
-        manage.addStretch()
+        manage.gap()
         manage.addWidget(b_merge)
         manage.addWidget(b_remove)
 
@@ -2226,7 +2325,7 @@ class Main(QMainWindow):
         target = lambda r: r[3] == "구버전" and r[4] == "대상"   # 교체 대상: 구버전이고 교체 대상 폴더의 덱 (덱에서 고친 것·충돌은 교체하면 고친 내용이 사라지므로 넣지 않는다)
         rows.sort(key=lambda r: (not self.is_pp_open(r[5]), not target(r)))   # 열린 덱 → 교체 대상 → 나머지 (그 안의 순서는 그대로)
         self.d_usage.blockSignals(True)   # 채우는 동안 고른 줄이 바뀌어도 아래 비교 그림을 매번 다시 그리지 않는다
-        fill(self.d_usage, [tuple(r[:4]) + (tr("대상") if r[4] == "대상" else tr("읽기 전용"),) for r in rows], state_col=3)
+        fill(self.d_usage, [tuple(r[:4]) + (folder_word(r[4] == "대상"),) for r in rows], state_col=3)
         self.d_usage.blockSignals(False)
         fit_rows(self.d_usage, 8)
         self.usage_rows = [{"deck": r[5], "index": r[1], "state": r[3], "target": target(r)} for r in rows]
@@ -2437,7 +2536,7 @@ class Main(QMainWindow):
         def done(text, err):
             self.db = sdb.connect(self.cfg)
             self.reload()
-            body = next((line for line in (text or "").splitlines() if tr("지웠습니다") in line), (text or "").strip())
+            body = next((line for line in reversed((text or "").splitlines()) if tr("지웠습니다") in line), (text or "").strip())   # 앞에는 안내 줄이 있다
             (QMessageBox.warning if err else QMessageBox.information)(self, title, err or body)
 
         self.start(lambda task: captured(slidelib.delete_from_deck, cfg, sdb.connect(cfg), lib, deck, indexes, True), done)
@@ -3472,7 +3571,7 @@ class Main(QMainWindow):
             return QMessageBox.information(self, title, tr("스캔·교체가 끝난 뒤에 해 주세요."))
         lines = "\n".join(tr("   {sid}  마지막 사용 {day}  {0}  {1}").format(human_size(size), (self.slides.get(sid) or {}).get('title', '')[:30], sid=sid, day=day) for sid, day, size in need[:15])
         if QMessageBox.question(self, title, tr("한도를 맞추려면 오래 안 쓴 슬라이드 {0}장({1})을 빼야 합니다.\n마지막으로 쓰인 날이 오래된 순입니다:\n{lines}").format(len(need), human_size(sum(s for _, _, s in need)), lines=lines) + (tr("\n   … 외 {0}장").format(len(need) - 15) if len(need) > 15 else "")
-                                + tr("\n\nID 단위로(현재본·이전 Rev·썸네일 함께) 바로 지웁니다. 뺀 슬라이드는 그 뒤의 새 덱에 나타나면 다시 등록됩니다. 뺄까요?"),
+                                + tr("\n\nID 단위로(현재본·이전 Rev·썸네일 함께) 지금 완전히 지웁니다. [제외한 슬라이드…]에서 되살릴 수 없습니다. 그 뒤의 새 덱에 나타나면 다시 등록됩니다. 지울까요?"),
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         cfg, lib = self.cfg, self.lib
@@ -3497,7 +3596,7 @@ class Main(QMainWindow):
             return
         if any(not t.light for t in self.tasks) or self.scanning:
             return QMessageBox.information(self, title, tr("스캔·교체가 끝난 뒤에 해 주세요."))
-        lines = "\n".join(f"   {sid}  {kind}  {human_size(size)}  {(self.slides.get(sid) or {}).get('title', '')[:30]}" for sid, kind, size in media[:15])
+        lines = "\n".join(f"   {sid}  {tr(kind)}  {human_size(size)}  {(self.slides.get(sid) or {}).get('title', '')[:30]}" for sid, kind, size in media[:15])
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Question)
         box.setWindowTitle(title)
@@ -3847,6 +3946,18 @@ class Main(QMainWindow):
         self.save_settings()
         self.retheme()
 
+    def open_where_used(self):
+        """사용처 엑셀을 지금 상태로 다시 써서 연다. 파일 이름이 언어를 따르므로 언어를 바꾼 뒤에는 아직 없을 수 있다."""
+        out = self.lib / tr("사용처.xlsx")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            sdb.export_where_used(self.db, out)   # 엑셀에서 이미 열어 두었으면 쓰지 못한다. 그대로 앞에 띄운다
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not out.exists():
+            return QMessageBox.warning(self, tr("사용처 엑셀 열기"), tr("사용처 엑셀을 만들지 못했습니다.\n{path}").format(path=out))
+        os.startfile(out)
+
     def apply_language(self, choice):
         """화면 언어를 바꾼다 (auto = Windows 의 표시 언어). 문구는 켤 때 한 번 정하므로 다시 시작해야 바뀐다."""
         try:
@@ -3876,7 +3987,39 @@ class Main(QMainWindow):
             self.retheme()
 
     def save_settings(self):
-        self.settings_path.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
+        """설정을 적는다. 다른 프로그램이 파일을 잡고 있어 못 적어도 하던 일은 계속한다 (다음에 바꿀 때 다시 적는다)."""
+        try:
+            sdb.write_json(self.settings_path, self.settings, tries=3)
+        except OSError as e:
+            self.statusBar().showMessage(tr("설정을 저장하지 못했습니다 ({0})").format(slidelib.why(e)), 8000)
+
+    def outline_file(self):
+        return self.lib / "_index" / "outline.json"   # 설정과 따로 둔다: 다른 창이 설정을 적을 때 구성안까지 옛것으로 덮지 않게
+
+    def remember_outline(self):
+        """짜던 구성안(과 서식·만들 파일)을 잠시 뒤 적어 둔다. 창을 닫거나 언어를 바꿔도 남는다. 여러 장을 담아도 한 번만 적는다."""
+        if self.keep_outline:
+            self.outline_timer.start()
+
+    def write_outline(self):
+        self.outline_timer.stop()
+        ids = self.recipe_ids()
+        try:
+            sdb.write_json(self.outline_file(), {"slides": ids, "template": self.template.text(), "output": self.output.text()} if ids else {}, tries=3)
+        except OSError as e:
+            self.statusBar().showMessage(tr("구성안을 적어 두지 못했습니다 ({0})").format(slidelib.why(e)), 8000)
+
+    def restore_outline(self):
+        data = sdb.read_json(self.outline_file())
+        if data.get("slides"):
+            self.put_outline(data["slides"])
+            for edit, key in ((self.template, "template"), (self.output, "output")):
+                if data.get(key):
+                    edit.setText(data[key])
+        self.keep_outline = True
+        for edit in (self.template, self.output):
+            edit.textChanged.connect(lambda *_: self.remember_outline())
+        self.renumber(save=False)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -3887,6 +4030,8 @@ class Main(QMainWindow):
         if any(not t.light for t in self.tasks) and QMessageBox.question(
                 self, tr("닫기"), tr("스캔·교체가 진행 중입니다. 지금 닫으면 하던 일이 끊기고 PowerPoint 가 남을 수 있습니다.\n그래도 닫을까요?")) != QMessageBox.Yes:
             return event.ignore()
+        if self.outline_timer.isActive():
+            self.write_outline()
         self.closing = True   # 더 이상 그림 만들기를 시작하지 않는다
         self.render_wait.clear()
         for t in list(self.sim_tasks):   # 비슷한 슬라이드 준비(벡터 만들기·모델 받기)는 하던 묶음만 마치고 멈춘다
@@ -3915,7 +4060,9 @@ class Main(QMainWindow):
         self.source.itemDoubleClicked.connect(lambda item: self.add_to_recipe(item.data(SID), switch=False))
         left = QWidget()
         lay = QVBoxLayout(left)
-        lay.addWidget(QLabel(tr("라이브러리  (더블클릭 = 구성안 끝에 추가, 오른쪽으로 끌어다 놓기 = 그 자리에 추가)")))
+        hint = QLabel(tr("라이브러리  (더블클릭 = 구성안 끝에 추가, 오른쪽으로 끌어다 놓기 = 그 자리에 추가)"))
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
         lay.addWidget(self.b_search)
         lay.addWidget(self.source)
 
@@ -3924,7 +4071,8 @@ class Main(QMainWindow):
         self.recipe.model().rowsMoved.connect(lambda *_: self.renumber())
         self.recipe.dropped.connect(self.insert_recipe)
         self.recipe_label = QLabel()
-        row = QHBoxLayout()
+        self.recipe_label.setWordWrap(True)
+        row = WrapRow()
         for text, fn in ((tr("▲ 위로"), lambda: self.move_item(-1)), (tr("▼ 아래로"), lambda: self.move_item(1)),
                          (tr("✕ 빼기"), self.remove_item), (tr("모두 비우기"), self.clear_recipe),
                          (tr("지난 덱에서 시작…"), self.start_from_deck),
@@ -3932,7 +4080,6 @@ class Main(QMainWindow):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
-        row.addStretch()
 
         self.template = QLineEdit(self.settings.get("template") or self.default_template())
         self.output = QLineEdit(self.settings.get("output") or str(Path.home() / "Desktop" / tr("새 덱_{0}.pptx").format(time.strftime('%y%m%d'))))
@@ -3951,6 +4098,7 @@ class Main(QMainWindow):
         self.b_build.clicked.connect(self.build)
         self.b_progress = QLabel(tr("서식 파일의 슬라이드는 쓰지 않고 마스터만 가져옵니다. 원본 서식 파일은 수정하지 않습니다."))
         self.b_progress.setObjectName("muted")
+        self.b_progress.setWordWrap(True)
         foot = QHBoxLayout()
         foot.addWidget(self.b_progress, 1)
         foot.addWidget(self.b_build)
@@ -3994,7 +4142,7 @@ class Main(QMainWindow):
         lay.addWidget(self.next_list)
         lay.addWidget(b_next)
         self.next_box.setVisible(sim.np is not None)
-        self.next_box.setMinimumWidth(380)
+        self.next_box.setMinimumWidth(300)
 
         split = QSplitter()
         split.addWidget(left)
@@ -4019,11 +4167,16 @@ class Main(QMainWindow):
     def recipe_ids(self):
         return [self.recipe.item(i).data(SID) for i in range(self.recipe.count())]
 
-    def renumber(self):
+    outline_was = []
+
+    def renumber(self, save=True):
         for i in range(self.recipe.count()):
             item = self.recipe.item(i)
             s = self.slides.get(item.data(SID))
             item.setText(f"{i + 1}.  {item.data(SID)}  ·  Rev {s['rev']}\n{s['title']}" if s else tr("{0}.  {1}  (라이브러리에 없음)").format(i + 1, item.data(SID)))
+        if save and self.recipe_ids() != self.outline_was:
+            self.remember_outline()
+        self.outline_was = self.recipe_ids()
         self.recipe_label.setText(tr("구성안  {0}장  (끌어서 순서 변경 · 왼쪽에서 끌어다 놓으면 그 자리에 들어감)").format(self.recipe.count()))
         self.refresh_next()
 
@@ -4114,16 +4267,19 @@ class Main(QMainWindow):
         if path:
             sb.save_recipe(path, Path(path).stem, self.template.text(), self.recipe_ids())
 
+    def put_outline(self, ids):
+        for sid in ids:
+            item = QListWidgetItem(self.icons.get(sid, QIcon()), "")
+            item.setData(SID, sid)
+            self.recipe.addItem(item)
+
     def open_recipe(self):
         path, _ = QFileDialog.getOpenFileName(self, tr("구성안 열기"), str(self.lib / "recipes"), tr("구성안 (*.slidelist)"))
         if not path:
             return
         data = sb.load_recipe(path)
         self.recipe.clear()
-        for sid in data["slides"]:
-            item = QListWidgetItem(self.icons.get(sid, QIcon()), "")
-            item.setData(SID, sid)
-            self.recipe.addItem(item)
+        self.put_outline(data["slides"])
         if data.get("template"):
             self.template.setText(data["template"])
         self.renumber()
@@ -4143,7 +4299,7 @@ class Main(QMainWindow):
         if out.exists() and QMessageBox.question(self, tr("덱 빌더"), tr("이미 있는 파일입니다. 덮어쓸까요?\n{out}").format(out=out)) != QMessageBox.Yes:
             return
         self.settings.update(template=str(template), output=str(out))
-        self.settings_path.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.save_settings()
         self.b_build.setEnabled(False)
         cfg = self.cfg
 
@@ -4176,7 +4332,7 @@ class Main(QMainWindow):
         self.s_log.setReadOnly(True)
         self.s_log.setMaximumHeight(190)
         self.s_log.setPlaceholderText(tr("작업 결과가 여기에 표시됩니다."))
-        row = QHBoxLayout()
+        row = WrapRow()
         self.s_buttons = []
         for text, preview, apply in (
                 (tr("라이브러리에서 고친 것 체크인"), lambda c, d, lib: slidelib.checkin(c, d, lib, [], "", False),
@@ -4200,7 +4356,7 @@ class Main(QMainWindow):
             b.setToolTip(tip)
             b.clicked.connect(fn)
             row.addWidget(b)
-        row.addStretch()
+        row.gap()
         for text, mode in ((tr("충돌: 선택한 것을 새 Rev 로 올리기"), "new_rev"), (tr("충돌: 선택한 것을 새 ID 로 만들기"), "new_id"),
                            (tr("충돌: 중간 Rev 로 끼워 넣기…"), "insert")):
             b = QPushButton(text)
@@ -4268,7 +4424,7 @@ class Main(QMainWindow):
             FROM usages u JOIN slides s ON s.slide_id = u.slide_id JOIN decks d ON d.path = u.deck_path
             WHERE u.state != '최신'
             ORDER BY u.state = '충돌' DESC, u.state = '로컬수정', d.updatable DESC, u.deck_path, u.slide_index""").fetchall()   # 충돌이 맨 위, 저절로 처리될 로컬수정은 맨 아래
-        fill(self.s_table, [r[:8] for r in rows], state_col=0)
+        fill(self.s_table, [(*r[:6], shown_title(r[6]), "O" if r[7] == "O" else folder_word(False)) for r in rows], state_col=0)
         self.status_rows = [(r[8], r[2], r[0]) for r in rows]
         self.show_update_old()
         for i, r in enumerate(rows):
@@ -4284,7 +4440,7 @@ class Main(QMainWindow):
             + ("".join(tr("\n원본 파일에 문제가 있는 것: {0} ({1})").format(c[0], c[4]) for c in [c for c in changed if c[4]][:5]))
             + tr("\n덱에서 고친 슬라이드('덱에서 고침', 표의 맨 아래)는 [다시 스캔] 때 자동으로 새 Rev 가 되므로 따로 할 일이 없습니다. "
               "'충돌'(표의 맨 위)은 구버전을 고친 경우처럼 자동으로 정할 수 없는 것입니다. "
-              "줄을 골라 오른쪽 버튼으로 정하거나, 고친 내용을 버리려면 라이브러리 탭의 사용처 표에서 최신 슬라이드로 교체하세요."))
+              "줄을 골라 위의 '충돌:' 버튼으로 정하거나, 고친 내용을 버리려면 라이브러리 탭의 사용처 표에서 최신 슬라이드로 교체하세요."))
 
     def picked_old(self):
         """현황 표에서 고른 줄 가운데 구버전인 것 [(덱, 슬라이드 번호)]. 거름으로 가려진 줄은 뺀다."""
@@ -4702,7 +4858,7 @@ class Main(QMainWindow):
             if stale and notes:   # 이번 스캔으로 개정이 생겼다면, 작업 중인 덱을 어떻게 맞추는지 알려 준다
                 notes.append(tr("작업 중인 덱(교체 대상 폴더)에 구버전 슬라이드가 {stale}장 있습니다.\n현황 탭의 [구버전 최신화]로 한꺼번에 바꾸거나, 라이브러리 탭의 사용처 표에서 골라 바꿀 수 있습니다.").format(stale=stale))
             if plan["skipped_files"]:
-                notes.append(tr("건너뛴 파일:\n") + "\n".join(f"{a}: {b}" for a, b, *_ in plan["skipped_files"])
+                notes.append(tr("건너뛴 파일:\n") + "\n".join(f"{a}: {tr(b)}" for a, b, *_ in plan["skipped_files"])
                              + (tr("\n\n☁ OneDrive 에만 있는 PPT 는 할 일 줄의 '☁ 아직 못 읽은 PPT' 나 트리의 오른쪽 클릭으로 이 PC 에 받으면 읽습니다.")
                                 if any(s[1] == sy.ONLINE for s in plan["skipped_files"]) else ""))
             if notes:
@@ -5189,9 +5345,12 @@ class LogDialog(QDialog):
     def fill(self):
         q = f"%{self.search.text().strip()}%"
         total = self.main.db.execute("SELECT COUNT(*) FROM log").fetchone()[0]
+        word = self.search.text().strip().lower()   # 작업 이름은 대장에 한국어로 적혀 있다. 화면에 보이는 이름으로도 찾는다
+        named = [a for (a,) in self.main.db.execute("SELECT DISTINCT action FROM log") if word in tr(a).lower()]
         rows = self.main.db.execute(
             "SELECT at, action, slide_id, short(deck_path), detail FROM log "
-            "WHERE action LIKE ? OR slide_id LIKE ? OR deck_path LIKE ? OR detail LIKE ? ORDER BY rowid DESC LIMIT 1000", (q, q, q, q)).fetchall()
+            f"WHERE action LIKE ? OR action IN ({','.join('?' * len(named))}) OR slide_id LIKE ? OR deck_path LIKE ? OR detail LIKE ? ORDER BY rowid DESC LIMIT 1000",
+            (q, *named, q, q, q)).fetchall()
         fill(self.table, [(r[0], tr(r[1])) + tuple(r[2:]) for r in rows])   # 작업 이름은 대장에 한국어로 적혀 있다
         for i, r in enumerate(rows):
             self.table.item(i, 4).setToolTip(r[4] or "")
@@ -5742,7 +5901,7 @@ class RemovedDialog(QDialog):
             how = {"folder": tr("폴더를 뺄 때 자동 제외"), "duplicate": tr("중복 정리 (같은 내용이 다른 ID 로 있음)"),
                    "unused": tr("쓰는 덱이 없어 자동 정리")}.get(reason, tr("직접 제외"))
             item = QListWidgetItem(QIcon(QPixmap(str(thumb))) if thumb.exists() else QIcon(),
-                                   f"{sid}   {human_size(size)}\n{title}\n{at}  ·  {how}")
+                                   f"{sid}   {human_size(size)}\n{shown_title(title)}\n{at}  ·  {how}")
             item.setData(SID, sid)
             item.setData(SID + 1, size)
             self.list.addItem(item)
@@ -6308,6 +6467,7 @@ class SetupWizard(QWizard):
         self.setOption(QWizard.HaveCustomButton1, True)   # 왼쪽 아래: 다른 언어로 바꾸는 단추 (처음 켠 사람이 메뉴를 찾기 전에 고를 수 있게)
         self.setButtonText(QWizard.CustomButton1, "English" if i18n.LANG == "ko" else "한국어")
         self.customButtonClicked.connect(self.switch_language)
+        self.currentIdChanged.connect(lambda i: self.button(QWizard.CustomButton1).setVisible(i == self.pageIds()[0]))   # 뒤쪽에서 누르면 적은 것이 사라진다
         self.addPage(self.library_page())
         self.addPage(self.folder_page())
         self.addPage(self.rules_page())
@@ -6485,6 +6645,7 @@ def main():
         out = Path(sys.argv[sys.argv.index("--screenshot") + 1])
         out.mkdir(parents=True, exist_ok=True)
         w.show()
+        w.keep_outline = False   # 그림을 뜨려고 담는 것이다. 사용자의 구성안을 바꾸지 않는다
         for sid in list(w.slides)[:3]:
             w.add_to_recipe(sid)
         for i, name in enumerate(("1_library", "2_builder", "3_status")):

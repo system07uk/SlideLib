@@ -1,4 +1,5 @@
 """SlideLib 설정, 대장(SQLite), 사용처 스캔·엑셀 출력."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -66,7 +67,7 @@ DEFAULT_TOC_TITLES = ["목차", "CONTENTS"]
 if i18n.LANG == "en":   # 영어 화면으로 처음 쓰는 사람의 기본값 (이미 있는 설정은 바꾸지 않는다)
     DEFAULT_CATEGORY_RULES = {"default": "General",
                               "rules": [{"category": c, "dividers": [c], "words": [c]} for c in ("Strategy", "Product", "Operations")]}
-    DEFAULT_TOC_TITLES = ["Contents", "Table of contents", "Agenda"]
+    DEFAULT_TOC_TITLES = ["Contents", "Table of contents", "Agenda", "목차"]
 
 
 def config_path():
@@ -127,14 +128,37 @@ def load_config():
 
 
 def save_config(cfg):
-    """설정을 적는다. 옆에 다 쓴 뒤 바꿔 끼운다: 쓰다가 끊겨 설정이 비면 다음에 켤 때 첫 실행 마법사가 뜬다."""
-    path = config_path()
+    """설정을 적는다. 쓰다가 끊겨 설정이 비면 다음에 켤 때 첫 실행 마법사가 뜨므로 바꿔 끼운다."""
+    write_json(config_path(), cfg, 2)
+
+
+def write_json(path, data, indent=1, tries=10):
+    """옆에 다 쓴 뒤 바꿔 끼운다. 쓰다가 끊겨도 앞의 파일이 남는다."""
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-        replace_wait(tmp, path)
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+        replace_wait(tmp, path, tries)
     finally:
-        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
+def read_json(path):
+    """설정 파일을 읽는다. 없거나 깨졌으면 {} (깨진 것은 이름에 .broken 을 붙여 남긴다). 설정 때문에 프로그램이 켜지지 않으면 안 된다."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError):
+            os.replace(path, path.with_name(path.name + ".broken"))
+        return {}
+
+
+def shown_title(title):
+    """대장의 제목을 화면에 보일 모습으로. 제목이 없는 장의 '(제목없음)' 은 대장에 한국어로 적혀 있어 영어 화면이면 바꿔 보인다."""
+    return title.replace("(제목없음)", tr("(제목없음)"), 1) if title else title
 
 
 def replace_wait(src, dst, tries=10):
@@ -246,6 +270,8 @@ def deck_abs(cfg, path):
 
 def short(cfg, path):
     """화면·엑셀에 보여 줄 짧은 경로: 스캔 폴더 기준 상대 경로. 스캔 폴더가 여러 개면 폴더 이름을 앞에 붙인다."""
+    if path == "라이브러리":   # 덱이 아니라 라이브러리 원본을 고쳐 올린 개정의 출처
+        return tr(path)
     if not path or not Path(path).is_absolute():
         return path
     for folder in cfg["scan_folders"]:
@@ -280,6 +306,8 @@ def connect(cfg):
     db.commit()
     db.create_function("short", 1, lambda p: short(cfg, p))
     db.create_function("state_label", 1, state_label)
+    db.create_function("shown", 1, lambda x: tr(x) if x else x)   # 대장에 한국어로 적은 값(상태·판별 근거)을 화면의 말로
+    db.create_function("shown_title", 1, shown_title)
     return db
 
 
@@ -300,6 +328,9 @@ def rescan_usages(db, cfg):
     """
     import slidelib_sync   # 서로 불러 쓰는 모듈이라 여기서 가져온다
     return slidelib_sync.refresh_usages(cfg, db)
+
+
+WHERE_USED_NAMES = ("사용처.xlsx", "where-used.xlsx")   # 언어마다의 파일 이름
 
 
 def export_where_used(db, out):
@@ -323,7 +354,7 @@ def export_where_used(db, out):
     ws.title = tr("슬라이드 목록")
     sheet(ws, ["ID", tr("제목"), tr("현재 Rev"), tr("상태"), tr("사용 덱 수"), tr("사용 횟수"), tr("구버전 사용 횟수"), tr("그중 교체 대상 덱"), tr("라이브러리 파일")],
           db.execute("""
-              SELECT s.slide_id, s.title, s.current_rev, s.status,
+              SELECT s.slide_id, shown_title(s.title), s.current_rev, shown(s.status),
                      COUNT(DISTINCT u.deck_path), COUNT(u.deck_path),
                      COALESCE(SUM(u.state = '구버전'), 0), COALESCE(SUM(u.state = '구버전' AND d.updatable = 1), 0), s.file
               FROM slides s LEFT JOIN usages u ON u.slide_id = s.slide_id LEFT JOIN decks d ON d.path = u.deck_path
@@ -333,7 +364,7 @@ def export_where_used(db, out):
     ws = wb.create_sheet(tr("사용처"))
     sheet(ws, ["ID", tr("제목"), tr("덱"), tr("슬라이드 번호"), tr("덱에 든 Rev"), tr("현재 Rev"), tr("상태"), tr("판별 근거"), tr("교체 대상 덱"), tr("전체 경로")],
           db.execute("""
-              SELECT u.slide_id, s.title, short(u.deck_path), u.slide_index, u.rev, s.current_rev, state_label(u.state), u.basis,
+              SELECT u.slide_id, shown_title(s.title), short(u.deck_path), u.slide_index, u.rev, s.current_rev, state_label(u.state), shown(u.basis),
                      CASE d.updatable WHEN 1 THEN 'O' ELSE '' END, u.deck_path
               FROM usages u JOIN slides s ON s.slide_id = u.slide_id JOIN decks d ON d.path = u.deck_path
               ORDER BY s.prefix, s.seq, u.deck_path, u.slide_index"""),
@@ -347,6 +378,10 @@ def export_where_used(db, out):
     try:
         wb.save(tmp)
         replace_wait(tmp, out)
+        for name in WHERE_USED_NAMES:   # 언어를 바꾸기 전에 쓰던 이름의 파일은 더 갱신되지 않으므로 지운다
+            if name != Path(out).name and Path(out).name in WHERE_USED_NAMES:
+                with contextlib.suppress(OSError):
+                    Path(out).with_name(name).unlink(missing_ok=True)
         return True
     except OSError:
         return False

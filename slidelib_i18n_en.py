@@ -425,7 +425,7 @@ EN = {
     '어둡게':
         'Dark',
     '설정: 스캔 폴더, 분류·등록 규칙, 용량·보관':
-        'Settings: scan folders, category & registration rules, storage & retention',
+        'Settings: scan folders, category and registration rules, storage and retention',
     'PowerPoint 옆에 세워 두는 좁은 창으로 바꿉니다. 항상 위에 떠 있고, 더블클릭하면 열린 덱에 바로 넣습니다.':
         'Switches to a narrow window to keep next to PowerPoint. Stays on top; double-click inserts into the open deck.',
     '덱 빌더':
@@ -523,7 +523,7 @@ EN = {
     '이 장이 설정한 크기보다 큽니다{mb}. 다른 덱에 넣을 때는 [열린 덱에 넣기 → 이 덱에 든 모습 그대로].':
         'This slide is larger than the set size{mb}. To put it in another deck, use [Insert into open deck → As it is in this deck].',
     '{why} {0}는 등록하지 않습니다. 기준은 [설정] → [분류·등록 규칙]에서 바꿉니다.':
-        '{why} {0} will not be registered. Change the criteria in [Settings] → [Category & registration rules].',
+        '{why} {0} will not be registered. Change the criteria in [Settings] → [Category and registration rules].',
     '  (숨긴 장)':
         '  (hidden slide)',
     '#{0}   라이브러리에 없음 · {1}{hidden}\n{2}':
@@ -551,7 +551,7 @@ EN = {
     '제외한 슬라이드… ({0} 되살리기)':
         'Removed slides… (Restore {0})',
     '등록 규칙 보기 (설정 → 분류·등록 규칙)…':
-        'View registration rules (Settings → Category & registration rules)…',
+        'View registration rules (Settings → Category and registration rules)…',
     '그림 다시 만들기':
         'Rebuild previews',
     '⌕  ID · 제목 · 본문 · 파일 이름 · 키워드 · 메모 검색  (Ctrl+F)':
@@ -667,7 +667,7 @@ EN = {
     '상태':
         'State',
     '교체 대상 모두 선택':
-        'Select all updatable',
+        'Select all to replace',
     '주황으로 칠한 줄(교체 대상 폴더의 덱에 든 구버전)을 모두 고릅니다.':
         'Selects all rows painted orange (outdated slides in decks in update folders).',
     '바꾸기 전 비교…':
@@ -785,7 +785,7 @@ EN = {
     "{0}개 · 역할 '{1}'":
         "{0} · role '{1}'",
     " · 그중 {maybe}개는 제안 (칸에 '제안?') — 맞는 것을 골라(Ctrl+A = 모두) 오른쪽 클릭 → 역할 → [제안대로 확정], 틀린 것은 다른 역할로 바꾸거나 [역할 없음]":
-        " · {maybe} of them are suggestions ('Suggested?' in the cell) — select the correct ones (Ctrl+A = all), right-click → role → [Confirm as suggested], and change wrong ones to another role or [No role]",
+        " · {maybe} of them are suggestions ('suggestion?' in the cell) — select the correct ones (Ctrl+A = all), right-click → role → [Confirm as suggested], and change wrong ones to another role or [No role]",
     ' · 골라서 오른쪽 클릭 → 역할 로 정합니다':
         ' · Select, right-click → Role to set it',
     "{0}개 · 형태 '{1}' (파일에서 자동으로 읽은 것) · 더블클릭하면 덱 빌더에 추가됩니다":
@@ -899,7 +899,7 @@ EN = {
     '가까운 슬라이드에 정해 둔 역할':
         'roles set on nearby slides',
     "덱의 이야기에서 이 장이 맡는 자리: 현황 → 문제점 → 대안 → 계획 → 효과 → 결론, 그리고 참고.\n정해 두면 왼쪽 트리의 '역할'에서 모아 볼 수 있고, 내용이 가까운 다른 슬라이드에도 같은 역할을 제안합니다.":
-        "The place this slide holds in the deck's story: current state → problem → alternatives → plan → effect → conclusion, plus reference.\nOnce set, you can browse them under 'Role' in the left tree, and the same role is suggested for other slides with similar content.",
+        "The place this slide holds in the deck's story: background → problem → solution → plan → benefits → conclusion, plus appendix.\nOnce set, you can browse them under 'Role' in the left tree, and the same role is suggested for other slides with similar content.",
     '\n형태: {0} (파일에서 자동으로 읽음)':
         '\nType: {0} (read automatically from the file)',
     '★ 즐겨찾기':
@@ -939,7 +939,7 @@ EN = {
     '사용처 ':
         'Where used: ',
     '건   교체 대상 {0}   ·   ':
-        ', updatable decks {0}   ·   ',
+        ', to replace: {0}   ·   ',
     '   ·  최신 r{0} 이 그대로 든 덱은 지금 없음':
         '   ·  No deck currently holds latest r{0} unchanged',
     "덱을 골라(Ctrl·Shift 로 여러 개) 아래 버튼으로 교체합니다. 더블클릭 = 덱 열기, 오른쪽 클릭 = 그 덱으로 할 수 있는 일.\n주황 줄 = 교체 대상 (교체 대상 폴더의 덱에 든 구버전). 폴더가 '제외'인 덱의 구버전은 칠하지 않지만 직접 골라 교체할 수 있습니다.\n굵은 글씨 ▶ 열림 = 지금 PowerPoint 에 열려 있는 덱":
@@ -1213,7 +1213,7 @@ EN = {
     '이 모음에서 빼기{n}':
         'Remove from this collection{n}',
     '키워드·메모…{n}\tF2':
-        'Keywords & note…{n}\tF2',
+        'Keywords and note…{n}\tF2',
     '역할{n}':
         'Role{n}',
     '분류 바꾸기…{n}':
@@ -1287,7 +1287,7 @@ EN = {
     '교체 대상 폴더':
         'Update folders',
     "'{name}' 폴더(하위 폴더 포함)의 덱 {0}개를 교체 대상으로 합니다.\n\n다음 스캔 때 이 덱들에 태그를 적고(먼저 백업), [구버전 최신화]가 구버전 슬라이드를 바꿀 수 있게 됩니다.\n앞으로 이 폴더 안에 생기는 폴더도 함께 대상이 됩니다.":
-        "Makes the {0} decks in folder '{name}' (including subfolders) update folders.\n\nOn the next scan, tags are written to these decks (backed up first), so [Update outdated] can change their outdated slides.\nFolders created inside this folder later are included too.",
+        "Marks folder '{name}' (including subfolders) as an update folder ({0} decks).\n\nOn the next scan, tags are written to these decks (backed up first), so [Update outdated] can change their outdated slides.\nFolders created inside this folder later are included too.",
     '\n\n이 안에 따로 정해 둔 교체 대상 폴더 {0}개는 이 폴더로 합쳐집니다.':
         '\n\n{0} update folders set separately inside this one are merged into this folder.',
     '\n\n계속할까요?':
@@ -1316,8 +1316,6 @@ EN = {
         '   {sid}  Last used {day}  {0}  {1}',
     '한도를 맞추려면 오래 안 쓴 슬라이드 {0}장({1})을 빼야 합니다.\n마지막으로 쓰인 날이 오래된 순입니다:\n{lines}':
         'To meet the limit, {0} long-unused slides ({1}) must be removed.\nOldest last use first:\n{lines}',
-    '\n\nID 단위로(현재본·이전 Rev·썸네일 함께) 바로 지웁니다. 뺀 슬라이드는 그 뒤의 새 덱에 나타나면 다시 등록됩니다. 뺄까요?':
-        '\n\nRemoved right away by ID (current files, previous Revs and thumbnails together). A removed slide is registered again if it appears in a new deck later. Remove?',
     '{0}장을 뺐습니다.':
         'Removed {0} slides.',
     '동영상·오디오 슬라이드 빼기':
@@ -1393,7 +1391,7 @@ EN = {
     '💾 라이브러리 {0:.1f}GB — 한도 {limit:g}GB 초과':
         '💾 Library {0:.1f}GB — over the {limit:g}GB limit',
     "뺄 수 있는 것을 다 빼도 한도를 넘습니다. 설정의 [용량·보관]에서 한도를 올리거나, 목록을 '용량 큰 순'으로 놓고 안 쓰는 슬라이드를 제외하세요":
-        "Even removing everything removable stays over the limit. Raise the limit under [Storage & retention] in Settings, or sort the list by 'largest' and remove slides you do not use",
+        "Even removing everything removable stays over the limit. Raise the limit under [Storage and retention] in Settings, or sort the list by 'Largest size' and remove slides you do not use",
     '🎬 동영상·오디오가 든 슬라이드 {0}장({1})이 라이브러리에 있음':
         '🎬 {0} slides with video/audio ({1}) are in the library',
     "등록 규칙이 '동영상·오디오는 등록하지 않음'인데 전에 등록된 것입니다. 누르면 목록을 보고 한 번에 뺍니다 (다른 덱에 넣을 때는 덱 보기에서 [열린 덱에 넣기 → 이 덱에 든 모습 그대로])":
@@ -1606,8 +1604,8 @@ EN = {
         'Library source files edited directly (they become a new Rev on the next [Rescan]): ',
     '\n원본 파일에 문제가 있는 것: {0} ({1})':
         '\nFiles with problems in the source: {0} ({1})',
-    "\n덱에서 고친 슬라이드('덱에서 고침', 표의 맨 아래)는 [다시 스캔] 때 자동으로 새 Rev 가 되므로 따로 할 일이 없습니다. '충돌'(표의 맨 위)은 구버전을 고친 경우처럼 자동으로 정할 수 없는 것입니다. 줄을 골라 오른쪽 버튼으로 정하거나, 고친 내용을 버리려면 라이브러리 탭의 사용처 표에서 최신 슬라이드로 교체하세요.":
-        "\nSlides edited in a deck ('Edited in deck', bottom of the table) automatically become a new Rev on [Rescan], so there is nothing to do. 'Conflict' (top of the table) is what cannot be decided automatically, such as an edit of an outdated Rev. Pick a row and decide with the right button, or to discard the edits, replace with the latest slide from the where-used table on the Library tab.",
+    "\n덱에서 고친 슬라이드('덱에서 고침', 표의 맨 아래)는 [다시 스캔] 때 자동으로 새 Rev 가 되므로 따로 할 일이 없습니다. '충돌'(표의 맨 위)은 구버전을 고친 경우처럼 자동으로 정할 수 없는 것입니다. 줄을 골라 위의 '충돌:' 버튼으로 정하거나, 고친 내용을 버리려면 라이브러리 탭의 사용처 표에서 최신 슬라이드로 교체하세요.":
+        "\nSlides edited in a deck ('Edited in deck', bottom of the table) automatically become a new Rev on [Rescan], so there is nothing to do. 'Conflict' (top of the table) is what cannot be decided automatically, such as an edit of an outdated Rev. Pick a row and use the 'Conflict:' buttons above, or to discard the edits, replace with the latest slide from the where-used table on the Library tab.",
     '구버전 최신화: 교체 대상 덱 전체':
         'Update outdated: all updatable decks',
     '구버전 최신화: 고른 {n}장':
@@ -1657,7 +1655,7 @@ EN = {
     ', 제외 보관 {0:.0f}MB':
         ', removed-slide archive {0:.0f}MB',
     '용량·보관 설정을 저장했습니다.':
-        'Storage & retention settings saved.',
+        'Storage and retention settings saved.',
     '설정이 바뀌지 않았습니다.':
         'Settings were not changed.',
     '스캔 폴더에서 빠지는 곳:\n':
@@ -2033,7 +2031,7 @@ EN = {
     '스캔 폴더 빼기':
         'Remove scan folder',
     '트리에서 맨 위의 스캔 폴더를 고른 뒤 누릅니다':
-        'Select the top scan folder in the tree, then click',
+        'Select a scan folder (top level of the tree), then click',
     '{top}  (찾을 수 없음)':
         '{top}  (not found)',
     "\n상위 폴더 '{0}' 를 체크해서 함께 대상입니다":
@@ -2109,9 +2107,9 @@ EN = {
     '폴더':
         'Folders',
     '분류·등록 규칙':
-        'Category & registration rules',
+        'Category and registration rules',
     '용량·보관':
-        'Storage & retention',
+        'Storage and retention',
     '확인을 누르면 저장하고 다시 스캔합니다. 태그를 적거나 등록할 것이 있으면 무엇을 할지 먼저 보여 줍니다.':
         'OK saves and rescans. If there are tags to write or slides to register, it shows what it will do first.',
     '스캔 폴더를 하나 이상 지정해 주세요.':
@@ -2251,7 +2249,7 @@ EN = {
     '[시작]을 누르면 설정을 저장하고 프로그램을 켭니다.':
         'Press [Start] to save the settings and launch the app.',
     "라이브러리:  {0}\n발표자료 폴더 {1}개 (PPT {decks}개), 교체 대상 {2}곳 (덱 {target}개)\n분류:  {3}  (어디에도 맞지 않으면 {4})\n슬라이드 ID:  프로그램이 {5} 처럼 자동으로 붙입니다\n\n켜진 뒤 몇 초 안에 위쪽 '할 일' 줄에 '⟳ 스캔하면: 등록 n건 (약 n분)'이 나옵니다. 누르면 무엇을 할지 먼저 보여 주고 확인을 받습니다.\n\n등록은 PowerPoint 로 슬라이드마다 1장짜리 원본 파일을 만드는 일이라, 수백 장이면 30분 넘게 걸립니다. 그동안 PowerPoint 를 쓰지 마세요. 중간에 멈춰도 다음 스캔에서 이어서 합니다.":
-        "Library:  {0}\n{1} presentation folders ({decks} PPT files), {2} update folders ({target} decks)\nCategories:  {3}  ({4} if nothing fits)\nSlide ID:  assigned automatically by the program, like {5}\n\nWithin a few seconds of turning it on, '⟳ If you scan: register n (about n min)' appears in the 'To do' bar at the top. Clicking it first shows what will be done and asks for confirmation.\n\nRegistering means creating a one-slide source file for each slide with PowerPoint, so hundreds of slides take over 30 minutes. Do not use PowerPoint meanwhile. If it stops midway, the next scan picks up where it left off.",
+        "Library:  {0}\n{1} presentation folders ({decks} PPT files), {2} update folders ({target} decks)\nCategories:  {3}  ({4} if nothing fits)\nSlide ID:  assigned automatically by the program, like {5}\n\nWithin a few seconds of starting, '⟳ On scan: n registrations/revisions (about n min)' appears in the 'To do' bar at the top. Clicking it first shows what will be done and asks for confirmation.\n\nRegistering means creating a one-slide source file for each slide with PowerPoint, so hundreds of slides take over 30 minutes. Do not use PowerPoint meanwhile. If it stops midway, the next scan picks up where it left off.",
     '설정을 저장하지 못했습니다.\n{0}\n\n{e}':
         'Could not save settings.\n{0}\n\n{e}',
     '이 PC ({0}, {1})':
@@ -2429,7 +2427,7 @@ EN = {
     '태그 기록: {0}':
         'Tags written: {0}',
     '원본 파일을 직접 수정':
-        'Edit source file directly',
+        'Source file edited directly',
     '라이브러리 원본 반영: {sid}':
         'Applying library source file: {sid}',
     '스캔 시 자동 등록':
@@ -2513,7 +2511,7 @@ EN = {
     '새 순서: ':
         'New order: ',
     '번호를 바꾸지 못했습니다. 라이브러리는 그대로입니다 ({0})':
-        'Could not replace the numbers (renumber). The library is unchanged ({0})',
+        'Could not renumber the Revs. The library is unchanged ({0})',
     'Rev 목록이 대장과 다릅니다. 다시 해 주세요.':
         'The Rev list differs from the index. Try again.',
     ' (최신 r{0})':
@@ -2557,7 +2555,7 @@ EN = {
     '그림·화면':
         'Picture',
     '글·도형':
-        'Text & shapes',
+        'Text and shapes',
     '내용 일치':
         'Content match',
     '다시 등록 허용':
@@ -2660,4 +2658,16 @@ EN = {
         'Not possible right now: an earlier operation has not finished, or some of its files have not been put back. Close any program that has library files open and try again in a moment',
     '복구':
         'Recover',
+    '\n\nID 단위로(현재본·이전 Rev·썸네일 함께) 지금 완전히 지웁니다. [제외한 슬라이드…]에서 되살릴 수 없습니다. 그 뒤의 새 덱에 나타나면 다시 등록됩니다. 지울까요?':
+        '\n\nThey are deleted permanently now, by ID (current files, previous Revs and thumbnails together), and cannot be restored from [Removed slides…]. A slide is registered again if it appears in a new deck later. Delete?',
+    '사용처 엑셀을 만들지 못했습니다.\n{path}':
+        'Could not create the where-used Excel file.\n{path}',
+    '합치기 전 {sid} r{rev}':
+        'before merge {sid} r{rev}',
+    'r{rev} 에서 번호 조정':
+        'renumbered from r{rev}',
+    '설정을 저장하지 못했습니다 ({0})':
+        'Could not save the settings ({0})',
+    '구성안을 적어 두지 못했습니다 ({0})':
+        'Could not keep the outline ({0})',
 }
